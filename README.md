@@ -364,8 +364,17 @@ partir de los eventos de salida (los turnos abiertos no aportan minutos) y respe
 
 ### Informes del Trabajador (Auth por request)
 - `POST /api/reports/worker/monthly` - Ver resumen mensual propio
+- `POST /api/reports/worker/monthly/export` - Exportar informe propio (CSV/PDF)
 - `POST /api/reports/worker/monthly/sign` - Firmar registros mensuales
 - `POST /api/reports/worker/signatures/status` - Estado de firmas (últimos 12 meses)
+
+Las exportaciones mensuales admiten el locale opcional `es`, `en` o `ca`. En
+`GET /api/reports/export/monthly` se resuelve en este orden: parámetro `locale`,
+idioma preferido del usuario API, idioma de notificaciones de la empresa y
+`es`. En `POST /api/reports/worker/monthly/export`, se usa el campo `locale`
+del cuerpo, seguido del idioma preferido del trabajador, el idioma de la
+empresa y `es`. Un locale no soportado devuelve HTTP 422. Sin parámetro ni
+preferencias, el resultado sigue siendo español.
 
 ### Configuración (Admin only)
 - `GET /api/settings/` - Obtener configuración
@@ -515,6 +524,13 @@ La API incluye un sistema completo de informes para cumplimiento laboral:
 | **CSV** | Separador `;`, codificación UTF-8 con BOM (compatibilidad Excel español) |
 | **XLSX** | 2 hojas: Resumen + Detalle Diario, estilos profesionales |
 | **PDF** | A4 apaisado, tablas formateadas, pie de cumplimiento legal |
+
+Los textos fijos de CSV, XLSX y PDF se generan en el idioma resuelto (`es`,
+`en` o `ca`); los datos introducidos por usuarios se mantienen tal cual. El
+prefijo del fichero también se localiza (`informe_` en español/catalán,
+`report_` en inglés). El parámetro opcional `locale` permite forzar el idioma
+en ambos endpoints de exportación mensual; el locale no soportado devuelve
+HTTP 422.
 
 ### Integridad y Cumplimiento
 

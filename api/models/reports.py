@@ -4,6 +4,8 @@ from typing import Annotated, Optional, List, Literal
 from datetime import date
 import pytz
 
+from .i18n import SupportedLocale
+
 
 def _validate_timezone(value: str) -> str:
     """Reject IANA names the bundled pytz database does not know about."""
@@ -298,4 +300,5 @@ class WorkerExportRequest(BaseModel):
     year: int = Field(..., ge=2020, le=2035)
     month: int = Field(..., ge=1, le=12)
     format: Literal["pdf", "csv"] = "pdf"
+    locale: Optional[SupportedLocale] = None
     timezone: Optional[str] = Field(None, description=_IGNORED_TIMEZONE_DESC)

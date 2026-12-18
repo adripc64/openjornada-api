@@ -36,16 +36,11 @@ from ..models.reports import (
     ModificationEntry,
     WorkerMonthlySummary,
 )
+from .report_labels import label
 
 logger = logging.getLogger(__name__)
 
 SummaryType = Union[WorkerMonthlySummary, CompanyMonthlySummary]
-
-_MONTH_NAMES_ES = {
-    1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
-    5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
-    9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre",
-}
 
 _HEADER_FILL = PatternFill(start_color="BDD7EE", end_color="BDD7EE", fill_type="solid")
 _HEADER_FONT = Font(bold=True)
@@ -66,6 +61,7 @@ class ExportService:
         self,
         summary: SummaryType,
         timezone: str = "Europe/Madrid",
+        locale: str = "es",
     ) -> io.BytesIO:
         """
         Export a monthly summary as a UTF-8-with-BOM CSV file.
@@ -88,17 +84,16 @@ class ExportService:
         # UTF-8 BOM so Excel auto-detects the encoding
         text_buffer.write("\ufeff")
 
-        header = [
-            "Fecha", "DNI", "Nombre", "Empresa", "Centro de trabajo",
-            "Entrada", "Salida", "Horas Trabajadas",
-            "Pausas (min)", "Horas Extra", "Modificado",
-            "Registros Modificados", "Detalle Modificaciones",
-            "Ausencia", "Tipo Ausencia",
-        ]
+        header = [label(key, locale) for key in (
+            "csv_date", "dni", "name", "company", "work_center",
+            "entry", "exit", "worked_hours", "pauses_minutes",
+            "overtime_hours", "modified", "modified_records",
+            "modification_details", "absence", "absence_type",
+        )]
         text_buffer.write(";".join(header) + "\r\n")
 
         for row in rows:
-            text_buffer.write(self._format_csv_row(row, tz) + "\r\n")
+            text_buffer.write(self._format_csv_row(row, tz, locale) + "\r\n")
 
         buf = io.BytesIO(text_buffer.getvalue().encode("utf-8"))
         buf.seek(0)
@@ -112,6 +107,7 @@ class ExportService:
         self,
         summary: SummaryType,
         timezone: str = "Europe/Madrid",
+        locale: str = "es",
     ) -> io.BytesIO:
         """
         Export a monthly summary as an XLSX workbook with two sheets.
@@ -129,8 +125,8 @@ class ExportService:
         tz = pytz.timezone(timezone)
         wb = Workbook()
 
-        self._build_summary_sheet(wb, summary)
-        self._build_detail_sheet(wb, summary, tz)
+        self._build_summary_sheet(wb, summary, locale)
+        self._build_detail_sheet(wb, summary, tz, locale)
 
         buf = io.BytesIO()
         wb.save(buf)
@@ -145,6 +141,7 @@ class ExportService:
         self,
         summary: SummaryType,
         timezone: str = "Europe/Madrid",
+        locale: str = "es",
     ) -> io.BytesIO:
         """
         Export a monthly summary as a PDF document using ReportLab Platypus.
@@ -173,47 +170,51 @@ class ExportService:
             rightMargin=1.5 * cm,
             topMargin=1.5 * cm,
             bottomMargin=1.5 * cm,
-            title="Informe de Registro de Jornada",
+            title=label("pdf_title", locale),
         )
 
         styles = getSampleStyleSheet()
         story = []
 
         story.append(Paragraph(
-            "<b>Informe de Registro de Jornada</b>",
+            f"<b>{label('pdf_title', locale)}</b>",
             styles["Title"],
         ))
         story.append(Spacer(1, 0.3 * cm))
 
         company_id, company_name, year, month = self._extract_meta(summary)
-        period_str = f"{_MONTH_NAMES_ES[month]} {year}"
+        period_str = f"{label(f'month_{month}', locale)} {year}"
         generated_str = summary.generated_at.astimezone(tz).strftime("%d/%m/%Y %H:%M")
 
         header_text = (
-            f"<b>Empresa:</b> {company_name}&nbsp;&nbsp;&nbsp;"
-            f"<b>Periodo:</b> {period_str}&nbsp;&nbsp;&nbsp;"
-            f"<b>Generado:</b> {generated_str}"
+            f"<b>{label('company', locale)}:</b> {company_name}&nbsp;&nbsp;&nbsp;"
+            f"<b>{label('period', locale)}:</b> {period_str}&nbsp;&nbsp;&nbsp;"
+            f"<b>{label('generated', locale)}:</b> {generated_str}"
         )
         story.append(Paragraph(header_text, styles["Normal"]))
         story.append(Spacer(1, 0.4 * cm))
 
         if isinstance(summary, WorkerMonthlySummary):
             story.append(Paragraph(
-                f"<b>Trabajador:</b> {summary.worker_name} &nbsp;&nbsp; "
-                f"<b>DNI/NIE:</b> {summary.worker_id_number}",
+                f"<b>{label('worker', locale)}:</b> {summary.worker_name} &nbsp;&nbsp; "
+                f"<b>{label('worker_id_number', locale)}:</b> {summary.worker_id_number}",
                 styles["Normal"],
             ))
             story.append(Spacer(1, 0.4 * cm))
 
         if isinstance(summary, CompanyMonthlySummary):
-            story.append(Paragraph("<b>Resumen de trabajadores</b>", styles["Heading2"]))
+            story.append(Paragraph(
+                f"<b>{label('workers_summary', locale)}</b>", styles["Heading2"]
+            ))
             story.append(Spacer(1, 0.2 * cm))
-            story.append(self._build_pdf_summary_table(summary))
+            story.append(self._build_pdf_summary_table(summary, locale))
             story.append(Spacer(1, 0.5 * cm))
 
-        story.append(Paragraph("<b>Detalle diario</b>", styles["Heading2"]))
+        story.append(Paragraph(
+            f"<b>{label('daily_detail', locale)}</b>", styles["Heading2"]
+        ))
         story.append(Spacer(1, 0.2 * cm))
-        story.append(self._build_pdf_detail_table(summary, tz))
+        story.append(self._build_pdf_detail_table(summary, tz, locale))
         story.append(Spacer(1, 0.5 * cm))
 
         all_modifications = [
@@ -222,20 +223,24 @@ class ExportService:
             for mod in day.modifications
         ]
         if all_modifications:
-            story.append(Paragraph("<b>Registros modificados</b>", styles["Heading2"]))
+            story.append(Paragraph(
+                f"<b>{label('modified_records_title', locale)}</b>", styles["Heading2"]
+            ))
             story.append(Spacer(1, 0.2 * cm))
-            story.append(self._build_pdf_modifications_table(all_modifications, tz))
+            story.append(self._build_pdf_modifications_table(all_modifications, tz, locale))
             story.append(Spacer(1, 0.5 * cm))
 
         absence_rows = self._collect_absence_rows(summary)
         if absence_rows:
-            story.append(Paragraph("<b>Ausencias del periodo</b>", styles["Heading2"]))
+            story.append(Paragraph(
+                f"<b>{label('period_absences', locale)}</b>", styles["Heading2"]
+            ))
             story.append(Spacer(1, 0.2 * cm))
-            story.append(self._build_pdf_absences_table(absence_rows))
+            story.append(self._build_pdf_absences_table(absence_rows, locale))
             story.append(Spacer(1, 0.5 * cm))
 
         story.append(Paragraph(
-            "Generado por OpenJornada. Registro conforme al art. 34.9 ET y RD-Ley 8/2019.",
+            label("legal_footer", locale),
             styles["Italic"],
         ))
 
@@ -282,7 +287,9 @@ class ExportService:
     # Internal helpers — CSV formatting
     # ---------------------------------------------------------------------------
 
-    def _format_csv_row(self, day: DailyWorkSummary, tz: pytz.BaseTzInfo) -> str:
+    def _format_csv_row(
+        self, day: DailyWorkSummary, tz: pytz.BaseTzInfo, locale: str = "es"
+    ) -> str:
         """Render a single DailyWorkSummary as a semicolon-delimited CSV row."""
         date_str = day.date.strftime("%d/%m/%Y")
 
@@ -298,7 +305,7 @@ class ExportService:
         worked_hours = round(day.total_worked_minutes / 60, 2)
         daily_expected = 480.0
         overtime_hours = max(0.0, round((day.total_worked_minutes - daily_expected) / 60, 2))
-        modified_str = "Si" if day.is_modified else "No"
+        modified_str = label("yes" if day.is_modified else "no", locale)
 
         mod_count = len(day.modifications)
         if day.modifications:
@@ -306,7 +313,7 @@ class ExportService:
             for mod in day.modifications:
                 parts.append(
                     f"[{mod.record_type}] {self._fmt_hhmm(mod.original_timestamp, tz)} -> {self._fmt_hhmm(mod.new_timestamp, tz)}"
-                    f" (por {mod.modified_by_admin_email})"
+                    f" ({label('modified_by', locale)} {mod.modified_by_admin_email})"
                 )
             detail_str = " | ".join(parts)
         else:
@@ -326,7 +333,7 @@ class ExportService:
             modified_str,
             str(mod_count),
             detail_str,
-            "Si" if day.is_absence else "No",
+            label("yes" if day.is_absence else "no", locale),
             day.absence_type or "",
         ]
         return ";".join(fields)
@@ -335,15 +342,17 @@ class ExportService:
     # Internal helpers — XLSX building
     # ---------------------------------------------------------------------------
 
-    def _build_summary_sheet(self, wb: Workbook, summary: SummaryType) -> None:
+    def _build_summary_sheet(
+        self, wb: Workbook, summary: SummaryType, locale: str = "es"
+    ) -> None:
         """Populate the 'Resumen' sheet with per-worker monthly totals."""
         ws = wb.active
-        ws.title = "Resumen"
+        ws.title = label("summary_sheet", locale)
 
-        headers = [
-            "Trabajador", "DNI", "Dias trabajados",
-            "Horas totales", "Horas extra", "Estado firma",
-        ]
+        headers = [label(key, locale) for key in (
+            "worker", "dni", "days_worked", "total_hours",
+            "overtime_hours", "signature_status",
+        )]
         ws.append(headers)
         self._style_header_row(ws, 1, len(headers))
 
@@ -367,17 +376,20 @@ class ExportService:
         self._auto_column_widths(ws)
 
     def _build_detail_sheet(
-        self, wb: Workbook, summary: SummaryType, tz: pytz.BaseTzInfo
+        self,
+        wb: Workbook,
+        summary: SummaryType,
+        tz: pytz.BaseTzInfo,
+        locale: str = "es",
     ) -> None:
         """Populate the 'Detalle Diario' sheet with one row per day per worker."""
-        ws = wb.create_sheet("Detalle Diario")
+        ws = wb.create_sheet(label("detail_sheet", locale))
 
-        headers = [
-            "Fecha", "DNI", "Nombre", "Empresa", "Centro de trabajo",
-            "Entrada", "Salida", "Horas trabajadas",
-            "Pausas (min)", "Descansos (min)", "Modificado",
-            "Ausencia", "Tipo Ausencia",
-        ]
+        headers = [label(key, locale) for key in (
+            "csv_date", "dni", "name", "company", "work_center",
+            "entry", "exit", "daily_worked_hours", "pauses_minutes",
+            "breaks_minutes", "modified", "absence", "absence_type",
+        )]
         ws.append(headers)
         self._style_header_row(ws, 1, len(headers))
 
@@ -401,8 +413,8 @@ class ExportService:
                 round(day.total_worked_minutes / 60, 2),
                 round(day.total_pause_minutes, 0),
                 round(day.total_break_minutes, 0),
-                "Si" if day.is_modified else "No",
-                "Si" if day.is_absence else "No",
+                label("yes" if day.is_modified else "no", locale),
+                label("yes" if day.is_absence else "no", locale),
                 day.absence_type or "",
             ])
 
@@ -456,9 +468,13 @@ class ExportService:
                     ("BACKGROUND", (0, i), (-1, i), _PDF_ROW_ALT_BG),
                 ]))
 
-    def _build_pdf_summary_table(self, summary: CompanyMonthlySummary) -> Table:
+    def _build_pdf_summary_table(
+        self, summary: CompanyMonthlySummary, locale: str = "es"
+    ) -> Table:
         """Build the per-worker summary table for a company report."""
-        header = ["Trabajador", "DNI", "Horas totales", "Horas extra", "Dias"]
+        header = [label(key, locale) for key in (
+            "worker", "dni", "total_hours", "overtime_hours", "days",
+        )]
         data = [header]
 
         for w in summary.workers:
@@ -476,12 +492,20 @@ class ExportService:
         self._apply_alternating_rows(table, len(data))
         return table
 
-    def _build_pdf_detail_table(self, summary: SummaryType, tz: pytz.BaseTzInfo) -> Table:
+    def _build_pdf_detail_table(
+        self, summary: SummaryType, tz: pytz.BaseTzInfo, locale: str = "es"
+    ) -> Table:
         """Build the daily detail table for either a worker or company report."""
         if isinstance(summary, CompanyMonthlySummary):
-            header = ["Fecha", "DNI", "Nombre", "Centro", "Entrada", "Salida", "Horas", "Pausas", "Estado"]
+            header = [label(key, locale) for key in (
+                "csv_date", "dni", "name", "pdf_center", "entry", "exit",
+                "hours", "pauses", "status",
+            )]
         else:
-            header = ["Fecha", "Centro", "Entrada", "Salida", "Horas", "Pausas (min)", "Descansos (min)", "Estado"]
+            header = [label(key, locale) for key in (
+                "csv_date", "pdf_center", "entry", "exit", "hours",
+                "pauses_minutes", "breaks_minutes", "status",
+            )]
 
         data = [header]
 
@@ -495,13 +519,13 @@ class ExportService:
                 if day.last_exit else "-"
             )
             if day.is_absence:
-                status_str = "Ausencia"
+                status_str = label("absence_status", locale)
             elif day.has_open_session:
-                status_str = "Abierto"
+                status_str = label("open_status", locale)
             elif day.is_modified:
-                status_str = "Mod."
+                status_str = label("modified_status", locale)
             else:
-                status_str = "OK"
+                status_str = label("ok_status", locale)
 
             if isinstance(summary, CompanyMonthlySummary):
                 data.append([
@@ -564,13 +588,19 @@ class ExportService:
             return iso_str
 
     def _build_pdf_modifications_table(
-        self, modifications: list[ModificationEntry], tz: pytz.BaseTzInfo
+        self,
+        modifications: list[ModificationEntry],
+        tz: pytz.BaseTzInfo,
+        locale: str = "es",
     ) -> Table:
         """Build the modifications audit table for the PDF report."""
         styles = getSampleStyleSheet()
         normal_style = styles["Normal"]
 
-        header = ["Fecha", "Tipo", "Hora original", "Hora modificada", "Aprobado por", "Motivo"]
+        header = [label(key, locale) for key in (
+            "csv_date", "type", "original_time", "modified_time",
+            "approved_by", "reason",
+        )]
         data = [header]
 
         for mod in modifications:
@@ -590,10 +620,12 @@ class ExportService:
         return table
 
     def _build_pdf_absences_table(
-        self, rows: list[tuple[str, AbsenceSummaryEntry]]
+        self, rows: list[tuple[str, AbsenceSummaryEntry]], locale: str = "es"
     ) -> Table:
         """Build the approved-absences table for the PDF report (clones _build_pdf_modifications_table)."""
-        header = ["Trabajador", "Tipo", "Inicio", "Fin", "Dias"]
+        header = [label(key, locale) for key in (
+            "worker", "type", "start", "end", "days",
+        )]
         data = [header]
 
         for worker_name, entry in rows:
