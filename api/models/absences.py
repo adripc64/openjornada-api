@@ -125,8 +125,8 @@ class AbsencePolicyResponse(AbsencePolicyBase):
 
 class AbsenceRequestCreate(BaseModel):
     """Schema for a worker to create an absence request (email/password auth)."""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
     absence_type_code: str
     start_date: date
@@ -272,8 +272,8 @@ class WorkerAbsenceResponse(BaseModel):
 
 class WorkerAbsencesRequest(BaseModel):
     """Request body for a worker to retrieve their own absence history."""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: Optional[str] = None
     status_filter: Optional[AbsenceStatus] = None
     limit: int = Field(50, ge=1, le=100)
@@ -281,29 +281,29 @@ class WorkerAbsencesRequest(BaseModel):
 
 class WorkerAbsenceBalanceRequest(BaseModel):
     """Request body for a worker to retrieve their own vacation balance."""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
     year: Optional[int] = Field(None, ge=2020, le=2035)
 
 
 class WorkerAbsenceTypesRequest(BaseModel):
     """Request body for a worker to retrieve their company's absence type catalogue."""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
 
 
 class WorkerAbsenceCancelRequest(BaseModel):
     """Request body for a worker to cancel one of their own pending requests."""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
 
 
 class WorkerAbsenceCalendarRequest(BaseModel):
     """Request body for a worker to view the team calendar (privacy-limited)."""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
     start_date: date
     end_date: date

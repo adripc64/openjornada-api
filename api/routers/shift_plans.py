@@ -12,7 +12,7 @@ import logging
 import os
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, status
 
 from ..auth.permissions import PermissionChecker
 from ..database import db
@@ -111,11 +111,12 @@ async def copy_week(
 
 @router.post("/me", response_model=MyShiftPlanResponse)
 async def my_shift_plan(
+    http_request: Request,
     body: MyShiftPlanRequest,
     _user: APIUser = Depends(PermissionChecker("view_own_shift_plans")),
 ):
     """Worker self-query: published shifts only, for one of their companies."""
-    worker = await _authenticate_worker(body.email, body.password)
+    worker = await _authenticate_worker(body.email, body.password, http_request, body.company_id)
     _verify_worker_company_access(worker, body.company_id)
     company = await ensure_shift_planning_module_enabled(body.company_id)
     shift_planning.check_range(body.start_date, body.end_date)

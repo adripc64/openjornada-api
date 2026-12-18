@@ -5,14 +5,18 @@ These functions are used by multiple routers (reports, change_requests, workers)
 to authenticate a worker by email/password and verify company access.
 """
 
-from fastapi import status
+from fastapi import Request, status
 
-from ..auth.auth_handler import verify_password
-from ..database import db
+from ..auth.worker_auth import resolve_worker
 from .errors import raise_api_error
 
 
-async def _authenticate_worker(email: str, password: str) -> dict:
+async def _authenticate_worker(
+    email: str | None,
+    password: str | None,
+    request: Request | None = None,
+    company_id: str | None = None,
+) -> dict:
     """
     Authenticate a worker by email and hashed password.
 
@@ -27,14 +31,10 @@ async def _authenticate_worker(email: str, password: str) -> dict:
         HTTPException 401 (worker.invalid_credentials): If the worker is not
             found or the password is wrong.
     """
-    worker = await db.Workers.find_one({"email": email, "deleted_at": None})
-    if not worker or not verify_password(password, worker["hashed_password"]):
-        raise_api_error(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            error_code="worker.invalid_credentials",
-            message="Credenciales incorrectas",
-        )
-    return worker
+    context = await resolve_worker(request, email, password, company_id)
+    if context.company_id and context.kiosk_device:
+        context.worker["_kiosk_company_id"] = context.company_id
+    return context.worker
 
 
 def _verify_worker_company_access(worker: dict, company_id: str) -> None:

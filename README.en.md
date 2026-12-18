@@ -707,6 +707,30 @@ For production deployment:
 7. Use HTTPS
 8. Configure MongoDB backups
 
+## PIN kiosk mode
+
+Set `PIN_HMAC_SECRET` to a secret separate from `SECRET_KEY` (for example,
+`openssl rand -hex 32`). The API will not start without it. Rotating this secret
+invalidates existing PINs, which must then be regenerated. Six-digit PINs are
+stored as HMAC-SHA256; plaintext is only returned during generation or included
+in an explicitly requested email.
+
+Using the usual API-user JWT:
+
+- Admin: `GET/POST /api/kiosk-devices`,
+  `POST /api/kiosk-devices/{id}/activation-code`,
+  `POST /api/kiosk-devices/{id}/revoke`, `DELETE /api/kiosk-devices/{id}`.
+- Worker/admin: `POST /api/workers/pin/regenerate` and
+  `POST /api/workers/{id}/pin`.
+- Tablet: `POST /api/kiosk/activate`, `GET /api/kiosk/me`,
+  `POST /api/kiosk/login`, `POST /api/kiosk/logout`.
+
+The kiosk client sends `X-Kiosk-Device-Token` and, after PIN login,
+`X-Worker-Session`. Sessions are revoked when the device is revoked or the PIN
+is regenerated, expire after 15 minutes, and require activity at least every
+60 seconds. Five failed PIN attempts lock the device with an increasing delay,
+up to 15 minutes. A PIN only works with an active device.
+
 ## 📄 License
 
 GNU Affero General Public License v3.0 (AGPL-3.0) - See LICENSE file in the project root.

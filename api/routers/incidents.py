@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status, Depends, Query
+from fastapi import APIRouter, HTTPException, status, Depends, Query, Request
 from datetime import datetime, date
 from typing import List, Optional
 from bson.objectid import ObjectId
@@ -11,7 +11,7 @@ from ..models.incidents import (
 )
 from ..models.auth import APIUser
 from ..database import db, convert_id
-from ..auth.auth_handler import verify_password
+from ..auth.worker_auth import resolve_worker
 from ..auth.permissions import PermissionChecker
 
 router = APIRouter()
@@ -19,6 +19,7 @@ router = APIRouter()
 
 @router.post("/", response_model=IncidentResponse, status_code=status.HTTP_201_CREATED)
 async def create_incident(
+    http_request: Request,
     incident_data: IncidentCreate,
     current_user: APIUser = Depends(PermissionChecker("create_time_records"))
 ):
@@ -27,23 +28,9 @@ async def create_incident(
     Auto-populates worker information and sets status to pending.
     """
     # Validate worker credentials
-    worker = await db.Workers.find_one({
-        "email": incident_data.email,
-        "deleted_at": None
-    })
-
-    if not worker:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Worker not found or has been deleted"
-        )
-
-    # Verify worker password
-    if not verify_password(incident_data.password, worker["hashed_password"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials"
-        )
+    worker = (await resolve_worker(
+        http_request, incident_data.email, incident_data.password
+    )).worker
 
     # Get current UTC time
     current_time = datetime.utcnow()

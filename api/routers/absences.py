@@ -28,7 +28,7 @@ from datetime import date, datetime, timezone as dt_timezone
 from typing import List, Optional
 
 from bson.objectid import ObjectId
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import Response
 from pymongo import ReturnDocument
 
@@ -136,6 +136,7 @@ async def _get_worker_or_404(worker_id: str) -> dict:
 @router.post("/", response_model=WorkerAbsenceResponse, status_code=status.HTTP_201_CREATED)
 async def create_absence_request(
     request_data: AbsenceRequestCreate,
+    http_request: Request = None,
 ) -> WorkerAbsenceResponse:
     """
     Create a new absence request. Worker authenticates with email/password.
@@ -144,7 +145,9 @@ async def create_absence_request(
     (overlap, blackout period, insufficient advance notice, insufficient
     balance, missing required attachment) reject the creation outright.
     """
-    worker = await _authenticate_worker(request_data.email, request_data.password)
+    worker = await _authenticate_worker(
+        request_data.email, request_data.password, http_request, request_data.company_id
+    )
     _verify_worker_company_access(worker, request_data.company_id)
 
     company = await ensure_absence_module_enabled(request_data.company_id)
@@ -257,22 +260,27 @@ async def create_absence_request(
 
 
 @router.post("/me", response_model=List[WorkerAbsenceResponse])
-async def get_worker_absence_history(request: WorkerAbsencesRequest) -> List[WorkerAbsenceResponse]:
+async def get_worker_absence_history(
+    request: WorkerAbsencesRequest, http_request: Request = None
+) -> List[WorkerAbsenceResponse]:
     """
     Return the authenticated worker's own absence history.
 
     If ``company_id`` is omitted, results are limited to the companies the
     worker belongs to that have the absence module active.
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
     worker_id = str(worker["_id"])
 
     query: dict = {"worker_id": worker_id}
 
-    if request.company_id is not None:
-        _verify_worker_company_access(worker, request.company_id)
-        await ensure_absence_module_enabled(request.company_id)
-        query["company_id"] = request.company_id
+    effective_company_id = request.company_id or worker.get("_kiosk_company_id")
+    if effective_company_id is not None:
+        _verify_worker_company_access(worker, effective_company_id)
+        await ensure_absence_module_enabled(effective_company_id)
+        query["company_id"] = effective_company_id
     else:
         enabled_company_ids = await _enabled_company_ids_for_worker(worker)
         query["company_id"] = {"$in": enabled_company_ids}
@@ -287,9 +295,13 @@ async def get_worker_absence_history(request: WorkerAbsencesRequest) -> List[Wor
 
 
 @router.post("/me/balance", response_model=AbsenceBalance)
-async def get_worker_absence_balance(request: WorkerAbsenceBalanceRequest) -> AbsenceBalance:
+async def get_worker_absence_balance(
+    request: WorkerAbsenceBalanceRequest, http_request: Request = None
+) -> AbsenceBalance:
     """Return the authenticated worker's vacation balance for the given/current reference year."""
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
     _verify_worker_company_access(worker, request.company_id)
     await ensure_absence_module_enabled(request.company_id)
 
@@ -305,7 +317,9 @@ async def get_worker_absence_balance(request: WorkerAbsenceBalanceRequest) -> Ab
 
 
 @router.post("/me/types", response_model=List[AbsenceType])
-async def get_worker_absence_types(request: WorkerAbsenceTypesRequest) -> List[AbsenceType]:
+async def get_worker_absence_types(
+    request: WorkerAbsenceTypesRequest, http_request: Request = None
+) -> List[AbsenceType]:
     """
     Return the effective absence type catalogue for the worker's company.
 
@@ -314,7 +328,9 @@ async def get_worker_absence_types(request: WorkerAbsenceTypesRequest) -> List[A
     admin policy endpoints — so the webapp always reflects the admin's
     customisation instead of a hardcoded default list.
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
     _verify_worker_company_access(worker, request.company_id)
     await ensure_absence_module_enabled(request.company_id)
 
@@ -326,9 +342,10 @@ async def get_worker_absence_types(request: WorkerAbsenceTypesRequest) -> List[A
 async def cancel_absence_request(
     absence_id: str,
     request: WorkerAbsenceCancelRequest,
+    http_request: Request = None,
 ) -> WorkerAbsenceResponse:
     """Cancel one of the authenticated worker's own PENDING requests."""
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(request.email, request.password, http_request)
     worker_id = str(worker["_id"])
 
     try:
@@ -336,7 +353,10 @@ async def cancel_absence_request(
     except Exception:
         raise_api_error(status_code=status.HTTP_400_BAD_REQUEST, error_code="absence.invalid_id", message="Invalid absence ID format")
 
-    existing = await db.Absences.find_one({"_id": absence_oid, "worker_id": worker_id})
+    existing_query = {"_id": absence_oid, "worker_id": worker_id}
+    if worker.get("_kiosk_company_id"):
+        existing_query["company_id"] = worker["_kiosk_company_id"]
+    existing = await db.Absences.find_one(existing_query)
     if existing is None:
         raise_api_error(status_code=status.HTTP_404_NOT_FOUND, error_code="absence.not_found", message="Absence request not found")
 
@@ -362,12 +382,16 @@ async def cancel_absence_request(
 
 
 @router.post("/me/calendar", response_model=List[AbsenceCalendarEntryWorker])
-async def get_worker_team_calendar(request: WorkerAbsenceCalendarRequest) -> List[AbsenceCalendarEntryWorker]:
+async def get_worker_team_calendar(
+    request: WorkerAbsenceCalendarRequest, http_request: Request = None
+) -> List[AbsenceCalendarEntryWorker]:
     """
     Return who is (or will be) absent within a date range — privacy-limited:
     name and dates only, no type/reason.
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
     _verify_worker_company_access(worker, request.company_id)
     await ensure_absence_module_enabled(request.company_id)
 
@@ -390,13 +414,17 @@ async def get_worker_team_calendar(request: WorkerAbsenceCalendarRequest) -> Lis
 
 @router.post("/attachments", status_code=status.HTTP_201_CREATED)
 async def upload_absence_attachment(
-    email: str = Form(...),
-    password: str = Form(...),
-    company_id: str = Form(...),
+    http_request: Request,
+    email: Optional[str] = Form(None),
+    password: Optional[str] = Form(None),
+    company_id: Optional[str] = Form(None),
     file: UploadFile = File(...),
 ) -> dict:
     """Upload a justificante (supporting document) for an absence request. Returns its ``attachment_id``."""
-    worker = await _authenticate_worker(email, password)
+    worker = await _authenticate_worker(email, password, http_request, company_id)
+    company_id = company_id or worker.get("_kiosk_company_id")
+    if not company_id:
+        raise_api_error(400, "absence.company_not_found", "Empresa no encontrada")
     _verify_worker_company_access(worker, company_id)
     await ensure_absence_module_enabled(company_id)
 

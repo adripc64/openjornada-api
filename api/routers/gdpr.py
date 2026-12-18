@@ -30,6 +30,8 @@ class WorkerGDPRData(BaseModel):
     id_number: str
     created_at: str
     companies: List[str]
+    has_pin: bool = False
+    pin_updated_at: Optional[str] = None
 
 
 class TimeRecordGDPR(BaseModel):
@@ -185,7 +187,13 @@ async def export_worker_data(
         phone_number=worker.get("phone_number"),
         id_number=worker.get("id_number", ""),
         created_at=worker.get("created_at", "").isoformat() if isinstance(worker.get("created_at"), datetime) else str(worker.get("created_at", "")),
-        companies=company_names
+        companies=company_names,
+        has_pin=bool(worker.get("pin_hash")),
+        pin_updated_at=(
+            worker["pin_updated_at"].isoformat()
+            if isinstance(worker.get("pin_updated_at"), datetime)
+            else None
+        ),
     )
 
     return GDPRExportResponse(
@@ -261,9 +269,12 @@ async def anonymize_worker_data(
                 "anonymized_at": anonymize_timestamp,
                 "anonymization_reason": request.reason,
                 "password_hash": None,  # Remove password
-            }
+            },
+            "$unset": {"pin_hash": "", "pin_updated_at": ""},
         }
     )
+
+    await db.KioskSessions.delete_many({"worker_id": worker_id})
 
     # Anonymize time records (keep the data, anonymize the reference)
     await db.TimeRecords.update_many(

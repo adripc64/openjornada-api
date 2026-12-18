@@ -216,8 +216,8 @@ class TestWorkerLanguageEndpoint:
         app, fake_db, workers_router = _worker_app_and_db(worker_doc)
         client = TestClient(app)
         with patch.object(workers_router, "db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=password_ok), \
+             patch("api.auth.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.verify_password", return_value=password_ok), \
              patch("api.utils.company_locale.db", fake_db):
             resp = client.patch("/api/workers/language", json=payload)
         return resp, worker_doc
@@ -280,8 +280,8 @@ class TestWorkerMePayload:
 
         client = TestClient(app)
         with patch("api.routers.workers.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             resp = client.post("/api/workers/me", json={"email": "w@example.com", "password": "p"})
 
         assert resp.status_code == 200

@@ -14,7 +14,7 @@ from .database import init_db, init_default_settings
 from .services.shift_planning import finish_pending_publications
 from .routers import workers, time_records, auth, incidents, settings, companies, pause_types, change_requests, gdpr, backups, reports
 from .routers import sms, subscription, events, notifications, absences, absence_policies, work_centers
-from .routers import shift_types, shift_plans
+from .routers import shift_types, shift_plans, kiosk, kiosk_devices
 from .services.scheduler_service import scheduler_service
 from .services.sms_service import sms_service
 from .utils.rate_limit import limiter
@@ -86,6 +86,8 @@ app.include_router(auth.router, prefix="/api", tags=["Authentication"])
 app.include_router(companies.router, prefix="/api", tags=["Companies"])
 app.include_router(work_centers.router, prefix="/api", tags=["Work Centers"])
 app.include_router(workers.router, prefix="/api", tags=["Workers"])
+app.include_router(kiosk_devices.router, prefix="/api/kiosk-devices", tags=["Kiosk Devices"])
+app.include_router(kiosk.router, prefix="/api/kiosk", tags=["Kiosk"])
 app.include_router(time_records.router, prefix="/api", tags=["Time Records"])
 app.include_router(pause_types.router, prefix="/api", tags=["Pause Types"])
 app.include_router(incidents.router, prefix="/api/incidents", tags=["Incidents"])

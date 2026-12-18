@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status, Depends, Query
+from fastapi import APIRouter, HTTPException, status, Depends, Query, Request
 from datetime import datetime, date, timezone as dt_timezone
 from typing import List, Optional
 from collections import defaultdict
@@ -17,7 +17,7 @@ from ..models.time_records import (
 )
 from ..models.auth import APIUser
 from ..database import db, convert_id
-from ..auth.auth_handler import verify_password
+from ..auth.worker_auth import resolve_worker
 from ..auth.permissions import PermissionChecker
 from ..auth.subscription_guard import require_active_subscription
 from ..services.time_calculation_service import TimeCalculationService
@@ -47,6 +47,7 @@ def ensure_utc_aware(dt: Optional[datetime]) -> Optional[datetime]:
 
 @router.post("/time-records/", response_model=TimeRecordResponse, status_code=status.HTTP_201_CREATED)
 async def create_time_record(
+    http_request: Request,
     credentials: CreateTimeRecordCredentials,
     current_user: APIUser = Depends(PermissionChecker("create_time_records")),
     _subscription: None = Depends(require_active_subscription)
@@ -76,20 +77,10 @@ async def create_time_record(
 
     company_name = company["name"]
 
-    # 3. Find worker by email (exclude deleted workers)
-    worker = await db.Workers.find_one({"email": credentials.email, "deleted_at": None})
-    if not worker:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Worker not found or has been deleted"
-        )
-
-    # 4. Verify worker password
-    if not verify_password(credentials.password, worker["hashed_password"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials"
-        )
+    worker_ctx = await resolve_worker(
+        http_request, credentials.email, credentials.password, credentials.company_id
+    )
+    worker = worker_ctx.worker
 
     worker_id = str(worker["_id"])
 
@@ -260,6 +251,9 @@ async def create_time_record(
 
         # PASO E — insert the TimeRecord (source of truth)
         record_data = new_record.model_dump()
+        if worker_ctx.kiosk_device:
+            record_data["kiosk_device_id"] = str(worker_ctx.kiosk_device["_id"])
+            record_data["kiosk_device_name"] = worker_ctx.kiosk_device.get("name")
         record_data["created_at"] = current_time_utc
         record_data["integrity_hash"] = IntegrityService.compute_record_hash(record_data)
         result = await db.TimeRecords.insert_one(record_data)
@@ -610,6 +604,7 @@ async def get_worker_time_records(
 
 @router.post("/time-records/current-status", response_model=WorkerCurrentStatusResponse)
 async def get_current_status(
+    http_request: Request,
     credentials: TimeRecordWorkerCredentials,
     _subscription: None = Depends(require_active_subscription)
 ):
@@ -623,24 +618,11 @@ async def get_current_status(
 
     Endpoint público - autenticación con email/password del trabajador.
     """
-    # 1. Authenticate worker
-    worker = await db.Workers.find_one({
-        "email": credentials.email,
-        "deleted_at": None
-    })
-
-    if not worker:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials"
-        )
-
-    # Verify password
-    if not verify_password(credentials.password, worker["hashed_password"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials"
-        )
+    # 1. Authenticate worker and bind the selected company to the kiosk, if used.
+    worker_ctx = await resolve_worker(
+        http_request, credentials.email, credentials.password, credentials.company_id
+    )
+    worker = worker_ctx.worker
 
     # 2. Verify that worker has access to this company
     if credentials.company_id not in worker.get("company_ids", []):
@@ -809,6 +791,7 @@ async def get_current_status(
 
 @router.post("/time-records/worker/history", response_model=List[TimeRecordResponse])
 async def get_worker_day_records(
+    http_request: Request,
     query: WorkerHistoryQuery,
     _subscription: None = Depends(require_active_subscription)
 ):
@@ -830,24 +813,9 @@ async def get_worker_day_records(
         "timezone": "UTC" (optional)
     }
     """
-    # 1. Authenticate worker
-    worker = await db.Workers.find_one({
-        "email": query.email,
-        "deleted_at": None
-    })
-
-    if not worker:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials"
-        )
-
-    # 2. Verify password
-    if not verify_password(query.password, worker["hashed_password"]):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid credentials"
-        )
+    # 1. Authenticate worker and bind the selected company to the kiosk, if used.
+    worker_ctx = await resolve_worker(http_request, query.email, query.password, query.company_id)
+    worker = worker_ctx.worker
 
     # 3. Verify worker has access to this company
     worker_company_ids = [str(cid) for cid in worker.get("company_ids", [])]

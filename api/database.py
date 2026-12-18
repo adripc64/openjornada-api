@@ -34,6 +34,27 @@ async def init_db():
         await db.Workers.create_index("email", unique=True)
         await db.Workers.create_index("id_number", unique=True)
         await db.Workers.create_index("reset_token")  # For password reset lookup
+        await db.Workers.create_index(
+            [("pin_hash", 1)],
+            unique=True,
+            partialFilterExpression={"pin_hash": {"$type": "string"}},
+            name="worker_pin_hash_unique",
+        )
+
+        await db.KioskDevices.create_index("activation_code_hash", sparse=True)
+        await db.KioskDevices.create_index("device_token_hash", sparse=True)
+        await db.KioskDevices.create_index([("company_id", 1), ("status", 1)])
+        await db.KioskSessions.create_index("token_hash", unique=True)
+        await db.KioskSessions.create_index("worker_id")
+        await db.KioskSessions.create_index("device_id")
+        await db.KioskSessions.create_index(
+            "expires_at", expireAfterSeconds=0, name="kiosk_sessions_expiry_ttl"
+        )
+        await db.KioskPinAttempts.create_index(
+            "created_at", expireAfterSeconds=30 * 24 * 60 * 60,
+            name="kiosk_pin_attempts_ttl",
+        )
+        await db.KioskPinAttempts.create_index([("device_id", 1), ("created_at", -1)])
 
         # Create indexes for APIUsers
         await db.APIUsers.create_index("username", unique=True)

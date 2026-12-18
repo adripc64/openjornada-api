@@ -19,6 +19,7 @@ DB_NAME = os.getenv("TEST_DB_NAME", "time_tracking_test_db")
 os.environ["MONGO_URL"] = MONGO_URL
 os.environ["DB_NAME"] = DB_NAME
 os.environ["SECRET_KEY"] = os.getenv("SECRET_KEY", "test_secret_key_for_testing_only")
+os.environ["PIN_HMAC_SECRET"] = os.getenv("PIN_HMAC_SECRET", "test_pin_hmac_secret_for_testing_only")
 
 # The app binds a single module-global Motor client (api.database.client) the
 # moment `api.database` is imported, and that client eagerly captures

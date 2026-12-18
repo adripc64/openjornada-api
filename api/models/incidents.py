@@ -18,8 +18,8 @@ class IncidentBase(BaseModel):
 
 class IncidentCreate(BaseModel):
     """Schema for creating an incident (worker authentication required)"""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     description: str = Field(..., min_length=1, max_length=2000)
 
 

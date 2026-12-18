@@ -2,6 +2,7 @@ from pydantic import BaseModel, EmailStr, Field
 from typing import Optional, List, Literal, Dict
 from datetime import datetime
 
+from .kiosk import UtcDatetime
 from .i18n import SupportedLocale
 from .sms import SmsWorkerConfig
 
@@ -47,6 +48,8 @@ class WorkerResponse(BaseModel):
     work_center_names: Dict[str, str] = Field(default_factory=dict, description="Nombres de centros por empresa (company_id -> nombre del centro)")
     sms_config: Optional[SmsWorkerConfig] = None
     language: Optional[SupportedLocale] = None
+    has_pin: bool = False
+    pin_updated_at: Optional[UtcDatetime] = None
     # No incluimos la contraseña en la respuesta
 
 class ChangePasswordRequest(BaseModel):
@@ -91,8 +94,8 @@ class WorkerInDB(BaseModel):
 
 class WorkerCompaniesRequest(BaseModel):
     """Request model for getting worker's companies"""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
 
 
 class WorkerWorkCenterAssignment(BaseModel):
@@ -107,8 +110,8 @@ class WorkerWorkCenterAssignment(BaseModel):
 class WorkerMeRequest(BaseModel):
     """Request body for a worker to retrieve their own profile."""
 
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
 
 
 class WorkerMeResponse(BaseModel):
@@ -142,8 +145,8 @@ class WorkerLanguageUpdate(BaseModel):
     with a stable ``error_code`` (422).
     """
 
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     language: Optional[str] = None
 
 

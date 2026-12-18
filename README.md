@@ -713,6 +713,30 @@ Para despliegue en producción:
 7. Usa HTTPS
 8. Configura backups de MongoDB
 
+## Modo quiosco con PIN
+
+Configura `PIN_HMAC_SECRET` como secreto independiente de `SECRET_KEY` (por
+ejemplo, `openssl rand -hex 32`). La API no arranca si falta. Rotarlo invalida
+los PIN existentes: habrá que regenerarlos. Los PIN de seis dígitos se guardan
+como HMAC-SHA256; el texto claro solo se devuelve al generarlo o se envía en el
+email solicitado.
+
+Con el JWT de usuario API habitual:
+
+- Admin: `GET/POST /api/kiosk-devices`,
+  `POST /api/kiosk-devices/{id}/activation-code`,
+  `POST /api/kiosk-devices/{id}/revoke`, `DELETE /api/kiosk-devices/{id}`.
+- Trabajador/admin: `POST /api/workers/pin/regenerate` y
+  `POST /api/workers/{id}/pin`.
+- Tablet: `POST /api/kiosk/activate`, `GET /api/kiosk/me`,
+  `POST /api/kiosk/login`, `POST /api/kiosk/logout`.
+
+El cliente del quiosco envía `X-Kiosk-Device-Token` y, tras el PIN,
+`X-Worker-Session`. Las sesiones se invalidan al revocar el dispositivo o
+regenerar el PIN, caducan tras 15 minutos y exigen actividad al menos cada 60
+segundos. Cinco PIN fallidos bloquean el dispositivo con espera creciente,
+hasta 15 minutos. El PIN solo funciona con un dispositivo activo.
+
 ## 📄 Licencia
 
 GNU Affero General Public License v3.0 (AGPL-3.0) - Ver archivo LICENSE en la raíz del proyecto.

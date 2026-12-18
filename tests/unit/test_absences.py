@@ -597,8 +597,8 @@ class TestAtomicApprovalTransition:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             with pytest.raises(HTTPException) as exc_info:
                 await absences_router.cancel_absence_request(
                     absence_id, WorkerAbsenceCancelRequest(email="worker@test.com", password="x")
@@ -730,9 +730,9 @@ class TestWorkerAbsenceTypesEndpoint:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.db", fake_db), \
              patch("api.routers.absence_policies.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             result = await absences_router.get_worker_absence_types(
                 WorkerAbsenceTypesRequest(email="worker@test.com", password="x", company_id=company_id)
             )
@@ -763,9 +763,9 @@ class TestWorkerAbsenceTypesEndpoint:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.db", fake_db), \
              patch("api.routers.absence_policies.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             result = await absences_router.get_worker_absence_types(
                 WorkerAbsenceTypesRequest(email="worker@test.com", password="x", company_id=company_id)
             )
@@ -794,8 +794,8 @@ class TestWorkerAbsenceTypesEndpoint:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             with pytest.raises(HTTPException) as exc_info:
                 await absences_router.get_worker_absence_types(
                     WorkerAbsenceTypesRequest(email="worker@test.com", password="x", company_id=company_id)
@@ -819,8 +819,8 @@ class TestWorkerAbsenceTypesEndpoint:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             with pytest.raises(HTTPException) as exc_info:
                 await absences_router.get_worker_absence_types(
                     WorkerAbsenceTypesRequest(email="worker@test.com", password="x", company_id=company_id)
@@ -857,9 +857,9 @@ class TestWorkerLazySeedingConsistency:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.db", fake_db), \
              patch("api.routers.absence_policies.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             result = await absences_router.get_worker_absence_balance(
                 WorkerAbsenceBalanceRequest(email="worker@test.com", password="x", company_id=company_id)
             )
@@ -900,9 +900,9 @@ class TestWorkerLazySeedingConsistency:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.db", fake_db), \
              patch("api.routers.absence_policies.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.verify_password", return_value=True):
              result = await absences_router.create_absence_request(request_data)
 
         assert result.absence_type_code == "vacation"
@@ -931,8 +931,8 @@ class TestWorkerLazySeedingConsistency:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             with pytest.raises(HTTPException) as exc_info:
                 await absences_router.get_worker_absence_balance(
                     WorkerAbsenceBalanceRequest(email="worker@test.com", password="x", company_id=company_id)
@@ -968,8 +968,8 @@ class TestWorkerLazySeedingConsistency:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch("api.utils.worker_auth.db", fake_db), \
-             patch("api.utils.worker_auth.verify_password", return_value=True):
+             patch("api.auth.worker_auth.db", fake_db), \
+             patch("api.auth.worker_auth.verify_password", return_value=True):
             with pytest.raises(HTTPException) as exc_info:
                  await absences_router.create_absence_request(request_data)
             assert exc_info.value.status_code == 403

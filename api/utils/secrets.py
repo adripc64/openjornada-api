@@ -28,3 +28,17 @@ def get_secret_key() -> str:
 
 
 SECRET_KEY = get_secret_key()
+
+
+def get_pin_hmac_secret() -> str:
+    """Return the dedicated HMAC key used to store worker PINs."""
+    secret = os.getenv("PIN_HMAC_SECRET")
+    if not secret:
+        raise RuntimeError(
+            "PIN_HMAC_SECRET environment variable is required and must not be "
+            "empty. Set it before starting the API (e.g. in .env)."
+        )
+    return secret
+
+
+PIN_HMAC_SECRET = get_pin_hmac_secret()

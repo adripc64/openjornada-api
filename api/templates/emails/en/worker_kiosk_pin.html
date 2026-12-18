@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Your kiosk PIN{% endblock %}
+{% block content %}
+<h2>Hello {{ worker_name }},</h2>
+<p>Your PIN to access the kiosk is:</p>
+<p style="font-size: 32px; font-weight: bold; letter-spacing: 8px;">{{ pin }}</p>
+<p>Keep it secure. If you did not request this PIN, contact your company.</p>
+{% endblock %}

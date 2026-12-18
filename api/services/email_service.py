@@ -69,6 +69,11 @@ _EMAIL_SUBJECTS = {
         "en": "New shift roster published - {app_name}",
         "ca": "Nou quadrant de torns publicat - {app_name}",
     },
+    "worker_kiosk_pin": {
+        "es": "Tu PIN de quiosco - {app_name}",
+        "en": "Your kiosk PIN - {app_name}",
+        "ca": "El teu PIN de quiosc - {app_name}",
+    },
 }
 
 
@@ -121,6 +126,35 @@ class EmailService:
         self._executor = ThreadPoolExecutor(max_workers=2)
 
         logger.info(f"EmailService initialized - SMTP: {self.smtp_host}:{self.smtp_port}")
+
+    async def send_worker_kiosk_pin_email(
+        self, to_email: str, worker_name: str, pin: str,
+        contact_email: str, locale: str = "es",
+    ) -> bool:
+        """Send a one-time display of a worker's kiosk PIN without logging it."""
+        try:
+            html_body, text_body = email_renderer.render(
+                template_name="worker_kiosk_pin.html",
+                context={
+                    "app_name": self.app_name,
+                    "worker_name": worker_name,
+                    "pin": pin,
+                    "contact_email": contact_email,
+                },
+                locale=locale,
+            )
+            loop = asyncio.get_event_loop()
+            return await loop.run_in_executor(
+                self._executor,
+                self._send_email_sync,
+                to_email,
+                _localized_subject("worker_kiosk_pin", locale, self.app_name),
+                text_body,
+                html_body,
+            )
+        except Exception as exc:
+            logger.error("Error preparing kiosk PIN email: %s", type(exc).__name__)
+            return False
 
     def _send_email_sync(
         self,

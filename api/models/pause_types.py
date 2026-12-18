@@ -44,8 +44,8 @@ class PauseTypeInDB(PauseTypeBase):
 
 class AvailablePausesRequest(BaseModel):
     """Request para obtener pausas disponibles (workers)"""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
 
 class AvailablePauseResponse(BaseModel):

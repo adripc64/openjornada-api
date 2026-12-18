@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status, Depends, Query
+from fastapi import APIRouter, HTTPException, status, Depends, Query, Request
 from pydantic import TypeAdapter, EmailStr, ValidationError
 from typing import List, Optional
 from datetime import datetime, timedelta
@@ -44,6 +44,9 @@ from ..services.email_service import email_service
 from ..utils.company_locale import resolve_company_locale
 from ..utils.errors import raise_api_error
 from ..utils.timezones import resolve_worker_timezone
+from ..auth.worker_auth import resolve_worker, forbid_in_kiosk
+from ..models.kiosk import WorkerPinRequest, WorkerPinResponse, WorkerPinRegenerateRequest
+from ..services.pin_service import assign_pin
 from ..utils.worker_auth import _authenticate_worker
 
 router = APIRouter()
@@ -169,6 +172,8 @@ async def _get_worker_response(worker: dict) -> WorkerResponse:
     worker_data = convert_id(worker)
     worker_data["company_names"] = await _resolve_company_names(worker)
     worker_data["work_center_names"] = await _resolve_work_center_names(worker)
+    worker_data["has_pin"] = bool(worker.get("pin_hash"))
+    worker_data["pin_updated_at"] = worker.get("pin_updated_at")
     return WorkerResponse(**worker_data)
 
 
@@ -480,6 +485,8 @@ async def update_worker(
     response_data = convert_id(updated_worker)
     response_data["company_names"] = await _resolve_company_names(updated_worker)
     response_data["work_center_names"] = await _resolve_work_center_names(updated_worker)
+    response_data["has_pin"] = bool(updated_worker.get("pin_hash"))
+    response_data["pin_updated_at"] = updated_worker.get("pin_updated_at")
 
     return WorkerResponse(**response_data)
 
@@ -564,6 +571,8 @@ async def assign_worker_work_center(
     response_data = convert_id(updated_worker)
     response_data["company_names"] = await _resolve_company_names(updated_worker)
     response_data["work_center_names"] = await _resolve_work_center_names(updated_worker)
+    response_data["has_pin"] = bool(updated_worker.get("pin_hash"))
+    response_data["pin_updated_at"] = updated_worker.get("pin_updated_at")
 
     return WorkerResponse(**response_data)
 
@@ -741,6 +750,8 @@ async def get_workers(
             for company_id, work_center_id in worker.get("work_center_assignments", {}).items()
             if work_center_id in work_center_map
         }
+        worker_data["has_pin"] = bool(worker.get("pin_hash"))
+        worker_data["pin_updated_at"] = worker.get("pin_updated_at")
         workers.append(WorkerResponse(**worker_data))
     return workers
 
@@ -812,8 +823,9 @@ async def delete_worker(
             "id_number": new_id_number,
             "deleted_at": datetime.utcnow(),
             "deleted_by": current_user.username
-        }}
+        }, "$unset": {"pin_hash": "", "pin_updated_at": ""}}
     )
+    await db.KioskSessions.delete_many({"worker_id": worker_id})
 
     # Remove shift state so the (now deleted) worker cannot hold an open
     # jornada that would block the state machine.
@@ -828,13 +840,15 @@ async def delete_worker(
     return None
 
 @router.patch("/workers/change-password", status_code=status.HTTP_200_OK)
-async def change_worker_password(request: ChangePasswordRequest):
+async def change_worker_password(request: ChangePasswordRequest, http_request: Request):
     """
     Allow workers to change their own password.
 
     Workers authenticate with email + current password (no JWT required).
     New password must be different from current password and at least 6 characters.
     """
+    if http_request.headers.get("X-Worker-Session"):
+        raise_api_error(403, "kiosk.action_not_allowed", "Esta acción no está permitida desde el quiosco")
     # Find worker by email (exclude deleted workers)
     worker = await db.Workers.find_one({"email": request.email, "deleted_at": None})
     if not worker:
@@ -891,7 +905,7 @@ async def change_worker_password(request: ChangePasswordRequest):
 
 
 @router.patch("/workers/language", response_model=WorkerLanguageResponse, status_code=status.HTTP_200_OK)
-async def update_worker_language(request: WorkerLanguageUpdate) -> WorkerLanguageResponse:
+async def update_worker_language(request: WorkerLanguageUpdate, http_request: Request) -> WorkerLanguageResponse:
     """
     Allow workers to read/update their own UI language preference.
 
@@ -900,7 +914,7 @@ async def update_worker_language(request: WorkerLanguageUpdate) -> WorkerLanguag
     preference so the worker inherits the company notification language
     again. Unsupported codes are rejected with 422 / ``worker.invalid_locale``.
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(request.email, request.password, http_request)
 
     if request.language is not None and request.language not in SUPPORTED_LOCALES:
         raise_api_error(
@@ -1125,6 +1139,7 @@ async def reset_password(request: ResetPasswordRequest):
 
 @router.post("/workers/my-companies", status_code=status.HTTP_200_OK)
 async def get_worker_companies(
+    http_request: Request,
     request: WorkerCompaniesRequest,
     _subscription: None = Depends(require_active_subscription)
 ):
@@ -1138,29 +1153,12 @@ async def get_worker_companies(
 
     try:
         # Find worker by email (exclude deleted workers)
-        worker = await db.Workers.find_one({"email": request.email, "deleted_at": None})
-
-        if not worker:
-            logger.info(f"[MY-COMPANIES] Worker not found: {request.email}")
-            raise_api_error(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                error_code="worker.invalid_credentials",
-                message="Credenciales inválidas",
-            )
-
-        # Verify password
-        if not verify_password(request.password, worker.get("hashed_password", "")):
-            logger.info(f"[MY-COMPANIES] Invalid password for: {request.email}")
-            raise_api_error(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                error_code="worker.invalid_credentials",
-                message="Credenciales inválidas",
-            )
+        worker = await _authenticate_worker(request.email, request.password, http_request)
 
         logger.info(f"[MY-COMPANIES] Worker authenticated: {request.email}")
 
         # Get worker's company_ids
-        company_ids = worker.get("company_ids", [])
+        company_ids = [worker["_kiosk_company_id"]] if worker.get("_kiosk_company_id") else worker.get("company_ids", [])
 
         if not company_ids:
             logger.info(f"[MY-COMPANIES] Worker has no companies: {request.email}")
@@ -1211,7 +1209,7 @@ async def get_worker_companies(
 
 
 @router.post("/workers/me", response_model=WorkerMeResponse, status_code=status.HTTP_200_OK)
-async def get_worker_me(request: WorkerMeRequest) -> WorkerMeResponse:
+async def get_worker_me(request: WorkerMeRequest, http_request: Request) -> WorkerMeResponse:
     """
     Devuelve el perfil del propio trabajador.
 
@@ -1220,9 +1218,13 @@ async def get_worker_me(request: WorkerMeRequest) -> WorkerMeResponse:
     """
     logger.info("[WORKER-ME] Request received for email: %s", request.email)
 
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(request.email, request.password, http_request)
     worker_id = str(worker["_id"])
-    company_ids = [str(cid) for cid in worker.get("company_ids", [])]
+    company_ids = (
+        [worker["_kiosk_company_id"]]
+        if worker.get("_kiosk_company_id")
+        else [str(cid) for cid in worker.get("company_ids", [])]
+    )
 
     # Resolve company names + notification languages with a single $in query
     oids = [ObjectId(cid) for cid in company_ids]
@@ -1253,3 +1255,47 @@ async def get_worker_me(request: WorkerMeRequest) -> WorkerMeResponse:
         language=worker.get("language"),
         notification_language=resolve_notification_locale(first_company),
     )
+
+
+@router.post("/workers/{worker_id}/pin", response_model=WorkerPinResponse)
+async def admin_assign_worker_pin(
+    worker_id: str,
+    body: WorkerPinRequest,
+    current_user: APIUser = Depends(PermissionChecker("manage_worker_pins")),
+):
+    try:
+        oid = ObjectId(worker_id)
+    except Exception:
+        oid = None
+    worker = await db.Workers.find_one({"_id": oid, "deleted_at": None}) if oid else None
+    if not worker:
+        raise_api_error(404, "worker.not_found", "Trabajador no encontrado")
+
+    pin, updated_at = await assign_pin(worker)
+    await db.KioskSessions.delete_many({"worker_id": str(worker["_id"])})
+    if body.send_email:
+        company = None
+        company_ids = worker.get("company_ids", [])
+        if company_ids:
+            try:
+                company = await db.Companies.find_one({"_id": ObjectId(company_ids[0])})
+            except Exception:
+                pass
+        settings = await db.Settings.find_one()
+        await email_service.send_worker_kiosk_pin_email(
+            to_email=worker["email"],
+            worker_name=f"{worker.get('first_name', '')} {worker.get('last_name', '')}".strip(),
+            pin=pin,
+            contact_email=(settings or {}).get("contact_email", "support@openjornada.es"),
+            locale=resolve_worker_ui_locale(worker, company),
+        )
+    return {"pin": pin, "has_pin": True, "pin_updated_at": updated_at}
+
+
+@router.post("/workers/pin/regenerate", response_model=WorkerPinResponse)
+async def worker_regenerate_pin(body: WorkerPinRegenerateRequest, request: Request):
+    ctx = await resolve_worker(request, body.email, body.password)
+    forbid_in_kiosk(ctx)
+    pin, updated_at = await assign_pin(ctx.worker)
+    await db.KioskSessions.delete_many({"worker_id": str(ctx.worker["_id"])})
+    return {"pin": pin, "has_pin": True, "pin_updated_at": updated_at}

@@ -29,8 +29,8 @@ class TimeRecordModel(BaseModel):
     original_timestamp: Optional[AwareDatetime] = None  # Guarda el timestamp original antes del cambio
 
 class TimeRecordWorkerCredentials(BaseModel):
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     timezone: Optional[str] = "UTC"  # Zona horaria del cliente (para referencia, no se guarda)
     company_id: str  # ID de la empresa para la cual se registra el tiempo
 
@@ -45,8 +45,8 @@ class CreateTimeRecordCredentials(TimeRecordWorkerCredentials):
     action: Literal["entry", "exit", "pause_start", "pause_end"]
 
 class WorkerHistoryQuery(BaseModel):
-    email: str  # Worker email
-    password: str  # Worker password
+    email: Optional[str] = None  # Worker email
+    password: Optional[str] = None  # Worker password
     company_id: str  # Company ID
     start_date: date  # Start date (YYYY-MM-DD)
     end_date: date  # End date (YYYY-MM-DD)
@@ -71,6 +71,8 @@ class TimeRecordResponse(BaseModel):
     pause_type_id: Optional[str] = None
     pause_type_name: Optional[str] = None
     pause_counts_as_work: Optional[bool] = None
+    kiosk_device_id: Optional[str] = None
+    kiosk_device_name: Optional[str] = None
 
 class TimeRecordHistoryResponse(TimeRecordResponse):
     worker_name: str  # Required in history (overrides optional from parent)

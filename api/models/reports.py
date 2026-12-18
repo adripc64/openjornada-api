@@ -193,8 +193,8 @@ class ExportRequest(BaseModel):
 class WorkerReportRequest(BaseModel):
     """Request body for a worker to access their own monthly report (email + password auth)."""
 
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
     year: int = Field(..., ge=2020, le=2035)
     month: int = Field(..., ge=1, le=12)
@@ -204,12 +204,13 @@ class WorkerReportRequest(BaseModel):
 class MonthlySignatureRequest(BaseModel):
     """Request body for a worker to digitally sign their monthly report."""
 
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
     year: int = Field(..., ge=2020, le=2035)
     month: int = Field(..., ge=1, le=12)
     timezone: Optional[str] = Field(None, description=_IGNORED_TIMEZONE_DESC)
+    pin: Optional[str] = Field(None, max_length=32)
 
 
 class MonthlySignatureResponse(BaseModel):
@@ -223,6 +224,8 @@ class MonthlySignatureResponse(BaseModel):
     status: Literal["signed"]
     signed_at: AwareDatetime
     content_hash: str        # SHA-256 digest of the month's records at signing time
+    kiosk_device_id: Optional[str] = None
+    kiosk_device_name: Optional[str] = None
 
 
 class SignatureStatusResponse(BaseModel):
@@ -289,8 +292,8 @@ class MonthlySignatureVerification(BaseModel):
 class WorkerExportRequest(BaseModel):
     """Request body for a worker to export their own monthly report."""
 
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: str
     year: int = Field(..., ge=2020, le=2035)
     month: int = Field(..., ge=1, le=12)
