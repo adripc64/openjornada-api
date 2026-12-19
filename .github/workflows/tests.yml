@@ -30,6 +30,7 @@ jobs:
       - name: Run unit tests
         env:
           SECRET_KEY: test_secret_key_for_testing_only
+          PIN_HMAC_SECRET: test_pin_hmac_secret_for_testing_only
           # api/database.py falla en import-time si no hay URL de BD (fail-fast).
           # --noconftest omite tests/conftest.py, que es quien la define en local.
           # Motor no conecta al importar: los unit tests no necesitan MongoDB real.

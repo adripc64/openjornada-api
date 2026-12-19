@@ -201,8 +201,8 @@ class ShiftPlanDay(BaseModel):
 
 
 class MyShiftPlanRequest(BaseModel):
-    email: str
-    password: str
+    email: Optional[str] = None
+    password: Optional[str] = None
     company_id: str
     start_date: str = Field(..., pattern=DATE_PATTERN)
     end_date: str = Field(..., pattern=DATE_PATTERN)

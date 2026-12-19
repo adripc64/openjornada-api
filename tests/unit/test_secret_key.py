@@ -33,6 +33,21 @@ class TestGetSecretKey:
         assert get_secret_key() == "a-strong-value"
 
 
+class TestGetPinHmacSecret:
+    def test_raises_when_missing(self, monkeypatch):
+        from api.utils.secrets import get_pin_hmac_secret
+
+        monkeypatch.delenv("PIN_HMAC_SECRET", raising=False)
+        with pytest.raises(RuntimeError, match="PIN_HMAC_SECRET"):
+            get_pin_hmac_secret()
+
+    def test_returns_value_when_set(self, monkeypatch):
+        from api.utils.secrets import get_pin_hmac_secret
+
+        monkeypatch.setenv("PIN_HMAC_SECRET", "pin-key")
+        assert get_pin_hmac_secret() == "pin-key"
+
+
 class TestStartupFailsWithoutSecretKey:
     """Import must fail at process startup, not on first request."""
 
@@ -67,6 +82,26 @@ class TestStartupFailsWithoutSecretKey:
     def test_import_succeeds_when_secret_key_set(self, tmp_path):
         result = self._run(tmp_path, secret_key="a-strong-value")
         assert result.returncode == 0, result.stderr
+
+    def test_import_fails_when_pin_hmac_secret_missing(self, tmp_path):
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"SECRET_KEY", "PIN_HMAC_SECRET"}
+        }
+        env["PYTHONPATH"] = str(API_ROOT)
+        env["SECRET_KEY"] = "a-strong-value"
+        result = subprocess.run(
+            [sys.executable, "-c", "import api.utils.secrets"],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode != 0
+        assert "PIN_HMAC_SECRET" in result.stderr
 
 
 class TestNoHardcodedDefaultRemains:

@@ -38,6 +38,8 @@ ROLE_PERMISSIONS = {
         "export_reports",
         "manage_inspection",
         "manage_sms_config",
+        "manage_kiosks",
+        "manage_worker_pins",
         "view_sms_logs",
         "view_sms_dashboard",
         "view_absences",

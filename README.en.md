@@ -360,8 +360,17 @@ clock-out events (open shifts contribute no minutes) and honor the `timezone` pa
 
 ### Worker Reports (Request-based auth)
 - `POST /api/reports/worker/monthly` - View own monthly summary
+- `POST /api/reports/worker/monthly/export` - Export own report (CSV/PDF)
 - `POST /api/reports/worker/monthly/sign` - Sign monthly records
 - `POST /api/reports/worker/signatures/status` - Signature status (last 12 months)
+
+Monthly exports accept the optional `locale` value `es`, `en` or `ca`.
+`GET /api/reports/export/monthly` resolves it in this order: request `locale`,
+the API user's language preference, the company's notification language, then
+`es`. `POST /api/reports/worker/monthly/export` uses the request body's
+`locale`, the worker's language preference, the company's language, then `es`.
+Unsupported values return HTTP 422. With no parameter or preferences, output
+remains Spanish.
 
 ### Settings (Admin only)
 - `GET /api/settings/` - Get settings
@@ -511,6 +520,12 @@ The API includes a complete reporting system for labor law compliance:
 | **CSV** | `;` separator, UTF-8 encoding with BOM (Spanish Excel compatibility) |
 | **XLSX** | 2 sheets: Summary + Daily Detail, professional styling |
 | **PDF** | Landscape A4, formatted tables, legal compliance footer |
+
+Fixed CSV, XLSX and PDF labels use the resolved language (`es`, `en` or `ca`);
+user-provided data remains unchanged. The download filename prefix is localized
+(`informe_` in Spanish/Catalan, `report_` in English). The optional `locale`
+parameter can force the language on either monthly export endpoint;
+unsupported values return HTTP 422.
 
 ### Integrity and Compliance
 
@@ -706,6 +721,30 @@ For production deployment:
 6. Configure CORS appropriately
 7. Use HTTPS
 8. Configure MongoDB backups
+
+## PIN kiosk mode
+
+Set `PIN_HMAC_SECRET` to a secret separate from `SECRET_KEY` (for example,
+`openssl rand -hex 32`). The API will not start without it. Rotating this secret
+invalidates existing PINs, which must then be regenerated. Six-digit PINs are
+stored as HMAC-SHA256; plaintext is only returned during generation or included
+in an explicitly requested email.
+
+Using the usual API-user JWT:
+
+- Admin: `GET/POST /api/kiosk-devices`,
+  `POST /api/kiosk-devices/{id}/activation-code`,
+  `POST /api/kiosk-devices/{id}/revoke`, `DELETE /api/kiosk-devices/{id}`.
+- Worker/admin: `POST /api/workers/pin/regenerate` and
+  `POST /api/workers/{id}/pin`.
+- Tablet: `POST /api/kiosk/activate`, `GET /api/kiosk/me`,
+  `POST /api/kiosk/login`, `POST /api/kiosk/logout`.
+
+The kiosk client sends `X-Kiosk-Device-Token` and, after PIN login,
+`X-Worker-Session`. Sessions are revoked when the device is revoked or the PIN
+is regenerated, expire after 15 minutes, and require activity at least every
+60 seconds. Five failed PIN attempts lock the device with an increasing delay,
+up to 15 minutes. A PIN only works with an active device.
 
 ## 📄 License
 

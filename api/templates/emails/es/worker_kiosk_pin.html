@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Tu PIN de quiosco{% endblock %}
+{% block content %}
+<h2>Hola {{ worker_name }},</h2>
+<p>Tu PIN para acceder al quiosco es:</p>
+<p style="font-size: 32px; font-weight: bold; letter-spacing: 8px;">{{ pin }}</p>
+<p>Guárdalo de forma segura. Si no solicitaste este PIN, contacta con tu empresa.</p>
+{% endblock %}

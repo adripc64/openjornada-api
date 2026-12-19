@@ -26,12 +26,13 @@ from datetime import datetime, timezone as dt_timezone
 from typing import Annotated, Optional
 
 import pytz
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pymongo.errors import DuplicateKeyError
 
 from ..auth.permissions import PermissionChecker
 from ..database import db
+from ..services.kiosk_lockout import raise_locked, record_pin_failure
 from ..models.auth import APIUser
 from ..models.reports import (
     CompanyMonthlySummary,
@@ -47,11 +48,22 @@ from ..models.reports import (
     WorkerMonthlySummary,
     WorkerReportRequest,
 )
+from ..models.i18n import (
+    DEFAULT_LOCALE,
+    SupportedLocale,
+    is_supported_locale,
+    resolve_admin_ui_locale,
+    resolve_worker_ui_locale,
+)
 from ..services.export_service import ExportService
 from ..services.integrity_service import MONTHLY_DIGEST_VERSION, IntegrityService
+from ..services.report_labels import label
 from ..services.report_service import ReportService
 from ..utils.timezones import resolve_worker_timezone
 from ..utils.worker_auth import _authenticate_worker, _verify_worker_company_access
+from ..auth.worker_auth import resolve_worker, validate_kiosk_pin
+from ..utils.errors import raise_api_error
+from ..utils.company_locale import resolve_company_locale
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -186,6 +198,7 @@ async def export_monthly_report(
     worker_id: Optional[str] = Query(None, description="ID del trabajador (opcional; si se omite, exporta toda la empresa)"),
     format: ExportFormat = Query(ExportFormat.PDF, description="Formato de exportación: csv, xlsx o pdf"),
     timezone: Annotated[IanaTimezone, Query(description="Zona horaria IANA")] = "Europe/Madrid",
+    locale: Optional[SupportedLocale] = Query(None, description="Idioma del informe: es, en o ca"),
     current_user: APIUser = Depends(PermissionChecker("export_reports")),
 ) -> StreamingResponse:
     """
@@ -204,6 +217,12 @@ async def export_monthly_report(
     """
     report_service = ReportService()
     export_service = ExportService()
+    report_locale = (
+        locale
+        or resolve_admin_ui_locale(current_user)
+        or await resolve_company_locale(company_id)
+        or DEFAULT_LOCALE
+    )
 
     if worker_id:
         summary = await report_service.get_worker_monthly_summary(
@@ -224,18 +243,24 @@ async def export_monthly_report(
         subject_label = summary.company_name.replace(" ", "_")
 
     if format == ExportFormat.CSV:
-        buf: io.BytesIO = await export_service.export_monthly_csv(summary, timezone=timezone)
+        buf: io.BytesIO = await export_service.export_monthly_csv(
+            summary, timezone=timezone, locale=report_locale
+        )
     elif format == ExportFormat.XLSX:
-        buf = await export_service.export_monthly_xlsx(summary, timezone=timezone)
+        buf = await export_service.export_monthly_xlsx(
+            summary, timezone=timezone, locale=report_locale
+        )
     else:
-        buf = await export_service.export_monthly_pdf(summary, timezone=timezone)
+        buf = await export_service.export_monthly_pdf(
+            summary, timezone=timezone, locale=report_locale
+        )
 
     raw_bytes = buf.getvalue()
     report_hash = IntegrityService.compute_report_hash(raw_bytes)
     buf.seek(0)
 
     ext = _FILE_EXTENSIONS[format]
-    filename = f"informe_{subject_label}_{year}-{month:02d}.{ext}"
+    filename = f"{label('filename_prefix', report_locale)}_{subject_label}_{year}-{month:02d}.{ext}"
     generated_at = datetime.now(dt_timezone.utc).isoformat()
 
     logger.info(
@@ -410,6 +435,7 @@ async def verify_monthly_signature(
     summary="Informe mensual del propio trabajador",
 )
 async def get_worker_own_monthly_report(
+    http_request: Request,
     request: WorkerReportRequest,
 ) -> WorkerMonthlySummary:
     """
@@ -422,7 +448,9 @@ async def get_worker_own_monthly_report(
     se delimita con la zona horaria de la ficha del trabajador (el ``timezone``
     de la petición se ignora), de modo que coincide con el mes que se firma.
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
     _verify_worker_company_access(worker, request.company_id)
 
     worker_id = str(worker["_id"])
@@ -448,6 +476,7 @@ async def get_worker_own_monthly_report(
     summary="Firmar el registro mensual",
 )
 async def sign_monthly_report(
+    http_request: Request,
     request: MonthlySignatureRequest,
 ) -> MonthlySignatureResponse:
     """
@@ -463,8 +492,21 @@ async def sign_monthly_report(
 
     La autenticación se realiza con email y contraseña (sin JWT).
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker_context = await resolve_worker(
+        http_request, request.email, request.password, request.company_id
+    )
+    worker = worker_context.worker
     _verify_worker_company_access(worker, request.company_id)
+    if worker_context.kiosk_device:
+        await raise_locked(worker_context.kiosk_device)
+        if not request.pin or not await validate_kiosk_pin(worker, request.pin):
+            if await record_pin_failure(worker_context.kiosk_device, datetime.now(dt_timezone.utc)):
+                await raise_locked(await db.KioskDevices.find_one({"_id": worker_context.kiosk_device["_id"]}))
+            raise_api_error(401, "kiosk.pin_invalid", "PIN incorrecto")
+        await db.KioskDevices.update_one(
+            {"_id": worker_context.kiosk_device["_id"]},
+            {"$set": {"failed_pin_count": 0, "locked_until": None, "lock_level": 0}},
+        )
 
     worker_id = str(worker["_id"])
     already_signed_detail = f"El mes {request.month}/{request.year} ya fue firmado anteriormente"
@@ -533,6 +575,9 @@ async def sign_monthly_report(
         "record_count": record_count,
         "timezone": timezone,
     }
+    if worker_context.kiosk_device:
+        signature_doc["kiosk_device_id"] = str(worker_context.kiosk_device["_id"])
+        signature_doc["kiosk_device_name"] = worker_context.kiosk_device.get("name")
 
     try:
         result = await db.MonthlySignatures.insert_one(signature_doc)
@@ -559,6 +604,8 @@ async def sign_monthly_report(
         status="signed",
         signed_at=signed_at,
         content_hash=content_hash,
+        kiosk_device_id=signature_doc.get("kiosk_device_id"),
+        kiosk_device_name=signature_doc.get("kiosk_device_name"),
     )
 
 
@@ -568,6 +615,7 @@ async def sign_monthly_report(
     summary="Estado de firmas de los últimos 12 meses",
 )
 async def get_worker_signature_status(
+    http_request: Request,
     request: WorkerReportRequest,
 ) -> SignatureStatusResponse:
     """
@@ -583,7 +631,9 @@ async def get_worker_signature_status(
     ``year`` y ``month`` del cuerpo de la petición son ignorados; se utilizan
     los últimos 12 meses desde el mes actual.
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
     _verify_worker_company_access(worker, request.company_id)
 
     worker_id = str(worker["_id"])
@@ -668,6 +718,7 @@ async def get_worker_signature_status(
     summary="Exportar informe mensual del propio trabajador (CSV / PDF)",
 )
 async def export_worker_own_monthly_report(
+    http_request: Request,
     request: WorkerExportRequest,
 ) -> StreamingResponse:
     """
@@ -683,8 +734,21 @@ async def export_worker_own_monthly_report(
     - ``X-Report-Hash``: SHA-256 del contenido del fichero (para auditoría).
     - ``X-Report-Generated``: Timestamp ISO 8601 de generación.
     """
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
+    if worker.get("_kiosk_company_id"):
+        raise_api_error(403, "kiosk.action_not_allowed", "Esta acción no está permitida desde el quiosco")
     _verify_worker_company_access(worker, request.company_id)
+    if request.locale:
+        report_locale = request.locale
+    elif is_supported_locale(worker.get("language")):
+        report_locale = resolve_worker_ui_locale(worker)
+    else:
+        company_locale = await resolve_company_locale(request.company_id)
+        report_locale = resolve_worker_ui_locale(
+            worker, {"notification_language": company_locale}
+        ) or DEFAULT_LOCALE
 
     worker_id = str(worker["_id"])
     timezone = resolve_worker_timezone(worker)
@@ -703,11 +767,15 @@ async def export_worker_own_monthly_report(
 
     export_service = ExportService()
     if request.format == "csv":
-        buf: io.BytesIO = await export_service.export_monthly_csv(summary, timezone=timezone)
+        buf: io.BytesIO = await export_service.export_monthly_csv(
+            summary, timezone=timezone, locale=report_locale
+        )
         media_type = "text/csv"
         ext = "csv"
     else:
-        buf = await export_service.export_monthly_pdf(summary, timezone=timezone)
+        buf = await export_service.export_monthly_pdf(
+            summary, timezone=timezone, locale=report_locale
+        )
         media_type = "application/pdf"
         ext = "pdf"
 
@@ -716,7 +784,10 @@ async def export_worker_own_monthly_report(
     buf.seek(0)
 
     worker_name = f"{worker.get('first_name', '')}_{worker.get('last_name', '')}".strip("_").replace(" ", "_")
-    filename = f"informe_{worker_name}_{request.year}-{request.month:02d}.{ext}"
+    filename = (
+        f"{label('filename_prefix', report_locale)}_{worker_name}_"
+        f"{request.year}-{request.month:02d}.{ext}"
+    )
     generated_at = datetime.now(dt_timezone.utc).isoformat()
 
     logger.info(

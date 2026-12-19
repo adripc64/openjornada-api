@@ -12,6 +12,7 @@ services:
       - API_HOST=0.0.0.0
       - DEBUG=False
       - SECRET_KEY=${SECRET_KEY}
+      - PIN_HMAC_SECRET=${PIN_HMAC_SECRET}
       - ALGORITHM=HS256
       - ACCESS_TOKEN_EXPIRE_MINUTES=30
       - MONGO_URL=mongodb://mongodb:27017

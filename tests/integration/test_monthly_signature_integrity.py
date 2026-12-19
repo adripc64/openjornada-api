@@ -395,6 +395,55 @@ class TestSigningRestrictedToClosedMonths:
 class TestMonthlySignatureVerification:
 
     @pytest.mark.asyncio
+    async def test_exporting_in_another_locale_preserves_monthly_signature(
+        self, async_client: AsyncClient, admin_headers: Dict[str, str], test_db,
+    ):
+        """Report localization changes the export, not the signed time-record digest."""
+        email = "msign.locale@test.com"
+        company_id = worker_id = None
+        try:
+            company_id, worker_id = await _create_company_and_worker(
+                async_client, admin_headers,
+                company_name="Monthly Sign Locale Co", email=email,
+                phone="+34600000029", id_number="29292929A",
+            )
+            year, month = _previous_year_month()
+            created = datetime.now(dt_timezone.utc)
+            await _seed_record(
+                test_db, worker_id, company_id, year, month, "entry", created_at=created,
+            )
+            await _seed_record(
+                test_db, worker_id, company_id, year, month, "exit",
+                hour=17, created_at=created + timedelta(minutes=1),
+            )
+
+            signed = await _sign(async_client, email, company_id, year, month)
+            assert signed.status_code == 201, signed.text
+            signature_id = signed.json()["id"]
+            original_hash = signed.json()["content_hash"]
+
+            exported = await async_client.get(
+                "/api/reports/export/monthly",
+                params={
+                    "company_id": company_id,
+                    "year": year,
+                    "month": month,
+                    "format": "csv",
+                    "locale": "en",
+                },
+                headers=admin_headers,
+            )
+            assert exported.status_code == 200, exported.text
+            assert exported.content.decode("utf-8-sig").splitlines()[0].startswith("Date;")
+            assert exported.headers["content-disposition"].startswith('attachment; filename="report_')
+
+            verified = await _verify(async_client, admin_headers, signature_id)
+            assert verified["status"] == "verified"
+            assert verified["content_hash"] == verified["computed_hash"] == original_hash
+        finally:
+            await _cleanup(test_db, worker_id, company_id)
+
+    @pytest.mark.asyncio
     async def test_edit_with_recomputed_record_hash_is_detected(
         self, async_client: AsyncClient, admin_headers: Dict[str, str], test_db,
     ):

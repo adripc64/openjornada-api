@@ -167,6 +167,26 @@ class TestLocalizedSubjects:
         assert _localized_subject("absence_rejected", "es", "X") == "Tu solicitud de ausencia ha sido rechazada - X"
 
 
+class TestWorkerKioskPinEmail:
+    @pytest.mark.parametrize("locale", ["es", "en", "ca"])
+    def test_pin_template_and_subject_are_localized(self, locale):
+        renderer = EmailRenderer()
+        html, text = renderer.render(
+            "worker_kiosk_pin.html",
+            {
+                "app_name": "OpenJornada",
+                "worker_name": "Ada",
+                "pin": "246810",
+                "contact_email": "support@example.com",
+            },
+            locale=locale,
+        )
+
+        assert "246810" in html
+        assert "246810" in text
+        assert "246810" not in _localized_subject("worker_kiosk_pin", locale, "OpenJornada")
+
+
 # ===========================================================================
 # 3.3 — send points pass the company's notification_language
 # ===========================================================================

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status, Depends, Query
+from fastapi import APIRouter, HTTPException, status, Depends, Query, Request
 from datetime import datetime
 from typing import List, Optional
 from bson.objectid import ObjectId
@@ -15,7 +15,7 @@ from ..models.pause_types import (
 from ..models.auth import APIUser
 from ..database import db, convert_id
 from ..auth.permissions import PermissionChecker
-from ..auth.auth_handler import verify_password
+from ..auth.worker_auth import resolve_worker
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -221,7 +221,7 @@ async def delete_pause_type(
     logger.info(f"Pause type {pause_type_id} deleted by {current_user.username}")
 
 @router.post("/pause-types/available", response_model=List[AvailablePauseResponse])
-async def get_available_pause_types(request: AvailablePausesRequest):
+async def get_available_pause_types(request: AvailablePausesRequest, http_request: Request):
     """
     Obtener tipos de pausas disponibles para un trabajador en una empresa específica.
     Endpoint público - autenticación con email/password del worker.
@@ -229,16 +229,9 @@ async def get_available_pause_types(request: AvailablePausesRequest):
     Este endpoint NO requiere JWT token, solo credenciales del worker.
     """
     # 1. Autenticar worker
-    worker = await db.Workers.find_one({
-        "email": request.email,
-        "deleted_at": None
-    })
-
-    if not worker or not verify_password(request.password, worker.get("hashed_password", "")):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenciales inválidas"
-        )
+    worker = (await resolve_worker(
+        http_request, request.email, request.password, request.company_id
+    )).worker
 
     # 2. Verificar que worker tiene acceso a la empresa
     worker_company_ids = [str(cid) for cid in worker.get("company_ids", [])]

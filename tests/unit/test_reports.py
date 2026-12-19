@@ -6,6 +6,7 @@ External dependencies (database, authentication) are fully mocked.
 """
 
 import hashlib
+import io
 import json
 import logging
 from datetime import date, datetime, timezone as dt_timezone
@@ -22,8 +23,10 @@ from pydantic import ValidationError
 from api.auth.permissions import ROLE_PERMISSIONS, has_permission
 from api.models.auth import APIUser
 from api.models.reports import (
+    AbsenceSummaryEntry,
     DailyWorkSummary,
     ExportFormat,
+    ModificationEntry,
     MonthlySignatureRequest,
     MonthlySignatureVerification,
     ReportFilters,
@@ -32,8 +35,10 @@ from api.models.reports import (
     WorkerExportRequest,
     WorkerReportRequest,
 )
+from api.models.i18n import DEFAULT_LOCALE
 from api.services.export_service import ExportService
 from api.services.integrity_service import MONTHLY_DIGEST_VERSION, IntegrityService
+from api.services.report_labels import REPORT_LABELS, label
 from api.services.report_service import ReportService, ensure_utc_aware
 from api.utils.timezones import DEFAULT_REPORT_TIMEZONE, resolve_worker_timezone
 
@@ -1338,6 +1343,328 @@ class TestExportService:
         summary = _make_worker_summary()
         buf = await svc.export_monthly_pdf(summary)
         assert buf.tell() == 0
+
+
+# ===========================================================================
+# TestReportExportLocalization
+# ===========================================================================
+
+
+class TestReportExportLocalization:
+    def test_catalog_locales_have_matching_keys_and_fallback_is_per_key(self, monkeypatch):
+        keys = set(REPORT_LABELS["es"])
+        assert all(set(translations) == keys for translations in REPORT_LABELS.values())
+        assert label("pdf_title", "untranslated-locale") == REPORT_LABELS["es"]["pdf_title"]
+        assert label("pdf_title", "en") == "Monthly Time Record Report"
+        monkeypatch.delitem(REPORT_LABELS["en"], "days")
+        assert label("days", "en") == REPORT_LABELS["es"]["days"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("locale", "expected"),
+        [
+            (
+                "en",
+                {
+                    "csv_date": "Date",
+                    "yes": "Yes",
+                    "modified_by": "by",
+                    "summary_sheet": "Summary",
+                    "detail_sheet": "Daily Detail",
+                    "worker": "Worker",
+                    "work_center": "Work center",
+                    "pdf_title": "Monthly Time Record Report",
+                    "workers_summary": "Worker Summary",
+                    "daily_detail": "Daily Detail",
+                    "modified_records_title": "Modified Records",
+                    "period_absences": "Absences for the Period",
+                    "absence_status": "Absence",
+                },
+            ),
+            (
+                "ca",
+                {
+                    "csv_date": "Data",
+                    "yes": "Sí",
+                    "modified_by": "per",
+                    "summary_sheet": "Resum",
+                    "detail_sheet": "Detall diari",
+                    "worker": "Treballador",
+                    "work_center": "Centre de treball",
+                    "pdf_title": "Informe mensual de registre de jornada",
+                    "workers_summary": "Resum de treballadors",
+                    "daily_detail": "Detall diari",
+                    "modified_records_title": "Registres modificats",
+                    "period_absences": "Absències del període",
+                    "absence_status": "Absència",
+                },
+            ),
+        ],
+    )
+    async def test_exports_use_localized_labels(self, locale, expected):
+        import base64
+        import re
+        import zlib
+
+        from openpyxl import load_workbook
+
+        service = ExportService()
+        modified_day = DailyWorkSummary(
+            date=date(2026, 1, 15),
+            worker_id="worker_001",
+            worker_name="Ana García",
+            worker_id_number="12345678A",
+            company_id="company_001",
+            company_name="Empresa Test SL",
+            first_entry=_make_utc(2026, 1, 15, 8, 15),
+            last_exit=_make_utc(2026, 1, 15, 16, 30),
+            total_worked_minutes=480.0,
+            total_pause_minutes=15.0,
+            is_modified=True,
+            modifications=[
+                ModificationEntry(
+                    record_id="rec_001",
+                    record_type="entry",
+                    original_timestamp="2026-01-15T08:00:00+00:00",
+                    new_timestamp="2026-01-15T08:15:00+00:00",
+                    modified_at="2026-01-15T10:00:00+00:00",
+                    modified_by_admin_email="admin@test.com",
+                    modification_reason="Clock-in correction",
+                )
+            ],
+        )
+        absence_day = DailyWorkSummary(
+            date=date(2026, 1, 16),
+            worker_id="worker_001",
+            worker_name="Ana García",
+            worker_id_number="12345678A",
+            company_id="company_001",
+            company_name="Empresa Test SL",
+            is_absence=True,
+            absence_type="Vacaciones",
+        )
+        worker = WorkerMonthlySummary(
+            worker_id="worker_001",
+            worker_name="Ana García",
+            worker_id_number="12345678A",
+            company_id="company_001",
+            company_name="Empresa Test SL",
+            year=2026,
+            month=1,
+            total_days_worked=1,
+            total_worked_minutes=480.0,
+            total_pause_minutes=15.0,
+            total_overtime_minutes=0.0,
+            daily_details=[modified_day, absence_day],
+            absences=[
+                AbsenceSummaryEntry(
+                    absence_type="Vacaciones",
+                    start_date=date(2026, 1, 16),
+                    end_date=date(2026, 1, 16),
+                    days_computed=1.0,
+                )
+            ],
+            signature_status="pending",
+            generated_at=_make_utc(2026, 2, 1, 12, 0),
+        )
+        summary = _make_company_summary(workers=[worker])
+
+        csv_buf = await service.export_monthly_csv(summary, locale=locale)
+        csv_lines = csv_buf.read().decode("utf-8-sig").splitlines()
+        csv_header = csv_lines[0]
+        csv_body = "\n".join(csv_lines[1:])
+        assert csv_header.startswith(expected["csv_date"] + ";")
+        assert "Fecha" not in csv_header
+        assert "Centro de trabajo" not in csv_header
+        assert f";{expected['yes']};" in csv_body
+        assert f"({expected['modified_by']} admin@test.com)" in csv_body
+        assert "Vacaciones" in csv_body
+
+        xlsx_buf = await service.export_monthly_xlsx(summary, locale=locale)
+        workbook = load_workbook(xlsx_buf)
+        assert workbook.sheetnames == [expected["summary_sheet"], expected["detail_sheet"]]
+        summary_headers = [cell.value for cell in workbook.worksheets[0][1]]
+        assert expected["worker"] in summary_headers
+        detail_headers = [cell.value for cell in workbook.worksheets[1][1]]
+        assert expected["csv_date"] in detail_headers
+        assert "Fecha" not in detail_headers
+        assert expected["work_center"] in detail_headers
+        detail_rows = list(workbook.worksheets[1].iter_rows(min_row=2, values_only=True))
+        assert expected["yes"] in detail_rows[0]
+        assert expected["yes"] in detail_rows[1]
+        assert "Vacaciones" in detail_rows[1]
+
+        pdf_buf = await service.export_monthly_pdf(summary, locale=locale)
+        pdf_bytes = pdf_buf.read()
+        streams = []
+        for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.DOTALL):
+            try:
+                encoded = base64.a85decode(match.group(1).strip(), adobe=True)
+                streams.append(zlib.decompress(encoded))
+            except (ValueError, zlib.error):
+                continue
+        pdf_text = re.sub(
+            rb"\\([0-7]{3})",
+            lambda m: bytes([int(m.group(1), 8)]),
+            b"\n".join(streams),
+        ).decode("latin-1")
+        for key in (
+            "pdf_title",
+            "workers_summary",
+            "daily_detail",
+            "modified_records_title",
+            "period_absences",
+            "absence_status",
+        ):
+            assert expected[key] in pdf_text
+        assert "Vacaciones" in pdf_text
+        for spanish_heading in (
+            "Informe de Registro de Jornada",
+            "Resumen de trabajadores",
+            "Registros modificados",
+            "Ausencias del periodo",
+        ):
+            assert spanish_heading not in pdf_text
+
+    @pytest.mark.asyncio
+    async def test_spanish_default_keeps_existing_export_labels(self):
+        import base64
+        import re
+        import zlib
+
+        from openpyxl import load_workbook
+
+        service = ExportService()
+        summary = _make_worker_summary()
+        csv_buf = await service.export_monthly_csv(summary)
+        assert csv_buf.read().decode("utf-8-sig").splitlines()[0] == (
+            "Fecha;DNI;Nombre;Empresa;Centro de trabajo;Entrada;Salida;"
+            "Horas Trabajadas;Pausas (min);Horas Extra;Modificado;"
+            "Registros Modificados;Detalle Modificaciones;Ausencia;Tipo Ausencia"
+        )
+
+        xlsx_buf = await service.export_monthly_xlsx(summary)
+        assert load_workbook(xlsx_buf).sheetnames == ["Resumen", "Detalle Diario"]
+
+        pdf_buf = await service.export_monthly_pdf(summary)
+        pdf_bytes = pdf_buf.read()
+        streams = []
+        for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, re.DOTALL):
+            try:
+                encoded = base64.a85decode(match.group(1).strip(), adobe=True)
+                streams.append(zlib.decompress(encoded))
+            except (ValueError, zlib.error):
+                continue
+        assert b"Informe de Registro de Jornada" in b"\n".join(streams)
+
+
+class TestReportExportLocaleResolution:
+    @pytest.mark.parametrize(
+        ("requested", "user_language", "company_language", "expected"),
+        [
+            ("en", "ca", "es", "en"),
+            (None, "en", "ca", "en"),
+            (None, None, "ca", "ca"),
+            (None, None, None, DEFAULT_LOCALE),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_admin_locale_resolution(
+        self, requested, user_language, company_language, expected
+    ):
+        from api.routers.reports import export_monthly_report
+
+        summary = _make_company_summary()
+        with (
+            patch("api.routers.reports.resolve_company_locale", new=AsyncMock(
+                return_value=company_language or DEFAULT_LOCALE
+            )),
+            patch("api.routers.reports.ReportService") as report_service_class,
+            patch.object(ExportService, "export_monthly_csv", new=AsyncMock(
+                return_value=io.BytesIO(b"report")
+            )) as export_csv,
+        ):
+            report_service_class.return_value.get_company_monthly_summary = AsyncMock(
+                return_value=summary
+            )
+            response = await export_monthly_report(
+                company_id="company_001",
+                year=2026,
+                month=1,
+                worker_id=None,
+                format=ExportFormat.CSV,
+                timezone="Europe/Madrid",
+                locale=requested,
+                current_user=APIUser(
+                    username="admin", email="admin@example.com", role="admin",
+                    language=user_language,
+                ),
+            )
+
+        assert export_csv.await_args.kwargs["locale"] == expected
+        assert response.headers["content-disposition"].startswith(
+            f'attachment; filename="{"report" if expected == "en" else "informe"}_'
+        )
+
+    @pytest.mark.parametrize(
+        ("requested", "worker_language", "company_language", "expected"),
+        [
+            ("en", "ca", "es", "en"),
+            (None, "ca", "en", "ca"),
+            (None, None, "en", "en"),
+            (None, None, None, DEFAULT_LOCALE),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_worker_locale_resolution(
+        self, requested, worker_language, company_language, expected
+    ):
+        from api.routers.reports import export_worker_own_monthly_report
+
+        worker = {
+            "_id": "worker_001",
+            "first_name": "Ana",
+            "last_name": "García",
+            "language": worker_language,
+        }
+        request = WorkerExportRequest(
+            company_id="company_001", year=2026, month=1, format="csv",
+            locale=requested,
+        )
+        with (
+            patch("api.routers.reports._authenticate_worker", new=AsyncMock(
+                return_value=worker
+            )),
+            patch("api.routers.reports._verify_worker_company_access"),
+            patch("api.routers.reports.resolve_company_locale", new=AsyncMock(
+                return_value=company_language or DEFAULT_LOCALE
+            )),
+            patch("api.routers.reports.ReportService") as report_service_class,
+            patch.object(ExportService, "export_monthly_csv", new=AsyncMock(
+                return_value=io.BytesIO(b"report")
+            )) as export_csv,
+        ):
+            report_service_class.return_value.get_worker_monthly_summary = AsyncMock(
+                return_value=_make_worker_summary()
+            )
+            response = await export_worker_own_monthly_report(MagicMock(), request)
+
+        assert export_csv.await_args.kwargs["locale"] == expected
+        assert response.headers["content-disposition"].startswith(
+            f'attachment; filename="{"report" if expected == "en" else "informe"}_'
+        )
+
+    def test_unsupported_export_locales_return_422(self, admin_reports_client):
+        admin_response = admin_reports_client.get(
+            "/api/reports/export/monthly",
+            params={"company_id": "c1", "year": 2026, "month": 1, "locale": "fr"},
+        )
+        worker_response = admin_reports_client.post(
+            "/api/reports/worker/monthly/export",
+            json={"company_id": "c1", "year": 2026, "month": 1, "locale": "fr"},
+        )
+        assert admin_response.status_code == 422
+        assert worker_response.status_code == 422
 
 
 # ===========================================================================

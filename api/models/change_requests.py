@@ -13,8 +13,8 @@ class ChangeRequestStatus(str, Enum):
 
 class ChangeRequestCreate(BaseModel):
     """Schema for creating a change request (worker authentication required)"""
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     date: date  # Fecha del registro a modificar (YYYY-MM-DD)
     company_id: str
     time_record_id: str  # ID del registro específico a modificar
@@ -102,8 +102,8 @@ class ChangeRequestResponse(BaseModel):
 class WorkerChangeRequestsRequest(BaseModel):
     """Request body for a worker to retrieve their own change request history."""
 
-    email: EmailStr
-    password: str
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
     company_id: Optional[str] = None
     status_filter: Optional[Literal["pending", "accepted", "rejected"]] = None
     limit: int = Field(50, ge=1, le=100)

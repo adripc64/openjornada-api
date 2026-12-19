@@ -1,4 +1,4 @@
-from fastapi import APIRouter, status, Depends, Query, Body
+from fastapi import APIRouter, status, Depends, Query, Body, Request
 from datetime import datetime, date, timezone as dt_timezone
 from typing import List, Optional
 from bson.objectid import ObjectId
@@ -13,7 +13,7 @@ from ..models.change_requests import (
 )
 from ..models.auth import APIUser
 from ..database import db, convert_id, resolve_contact_email
-from ..auth.auth_handler import verify_password
+from ..auth.worker_auth import resolve_worker
 from ..auth.permissions import PermissionChecker
 from ..services.change_request_validator import ChangeRequestValidator
 from ..services.email_service import EmailService
@@ -99,6 +99,7 @@ def _record_type_display(original_type: Optional[str], locale: str) -> str:
 
 @router.post("/", response_model=ChangeRequestResponse, status_code=status.HTTP_201_CREATED)
 async def create_change_request(
+    http_request: Request,
     request_data: ChangeRequestCreate,
     current_user: APIUser = Depends(PermissionChecker("create_change_requests"))
 ):
@@ -113,25 +114,9 @@ async def create_change_request(
     """
 
     # 1. Authenticate worker
-    worker = await db.Workers.find_one({
-        "email": request_data.email,
-        "deleted_at": None
-    })
-
-    if not worker:
-        raise_api_error(
-            status_code=status.HTTP_404_NOT_FOUND,
-            error_code="worker.not_found",
-            message="Worker not found or has been deleted",
-        )
-
-    # Verify password
-    if not verify_password(request_data.password, worker["hashed_password"]):
-        raise_api_error(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            error_code="worker.invalid_credentials",
-            message="Invalid credentials",
-        )
+    worker = (await resolve_worker(
+        http_request, request_data.email, request_data.password, request_data.company_id
+    )).worker
 
     # 2. Get original time record
     try:
@@ -221,8 +206,9 @@ async def create_change_request(
 
 @router.post("/pending/check")
 async def check_pending_request(
-    email: str = Body(...),
-    password: str = Body(...),
+    http_request: Request,
+    email: Optional[str] = Body(None),
+    password: Optional[str] = Body(None),
     current_user: APIUser = Depends(PermissionChecker("create_change_requests"))
 ):
     """
@@ -236,25 +222,7 @@ async def check_pending_request(
     }
     """
     # Authenticate worker
-    worker = await db.Workers.find_one({
-        "email": email,
-        "deleted_at": None
-    })
-
-    if not worker:
-        raise_api_error(
-            status_code=status.HTTP_404_NOT_FOUND,
-            error_code="worker.not_found",
-            message="Worker not found",
-        )
-
-    # Verify password
-    if not verify_password(password, worker["hashed_password"]):
-        raise_api_error(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            error_code="worker.invalid_credentials",
-            message="Invalid credentials",
-        )
+    worker = (await resolve_worker(http_request, email, password)).worker
 
     # Check for pending request
     pending = await db.ChangeRequests.find_one({
@@ -599,6 +567,7 @@ async def update_change_request(
     summary="Historial de solicitudes de cambio del trabajador",
 )
 async def get_worker_change_request_history(
+    http_request: Request,
     request: WorkerChangeRequestsRequest,
 ) -> List[WorkerChangeRequestResponse]:
     """
@@ -610,7 +579,9 @@ async def get_worker_change_request_history(
     El campo ``admin_internal_notes`` nunca se incluye en la respuesta.
     """
     # 1. Authenticate worker
-    worker = await _authenticate_worker(request.email, request.password)
+    worker = await _authenticate_worker(
+        request.email, request.password, http_request, request.company_id
+    )
     worker_id = str(worker["_id"])
 
     # 2. If company_id provided, verify worker belongs to it
