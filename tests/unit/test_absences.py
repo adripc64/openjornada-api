@@ -79,7 +79,7 @@ class FakeCollection:
     def __init__(self, docs=None):
         self.docs = docs if docs is not None else []
 
-    async def find_one(self, query=None):
+    async def find_one(self, query=None, projection=None):
         query = query or {}
         for doc in self.docs:
             if _matches(doc, query):
@@ -121,6 +121,7 @@ class FakeDB:
         self.Absences = FakeCollection()
         self.AbsencePolicies = FakeCollection()
         self.Companies = FakeCollection()
+        self.Settings = FakeCollection()
         self.Workers = FakeCollection()
         self.TimeRecords = FakeCollection()
         self.MonthlySignatures = FakeCollection()
@@ -564,7 +565,8 @@ class TestAtomicApprovalTransition:
 
         with patch("api.routers.absences.db", fake_db), \
              patch("api.services.absence_gating.db", fake_db), \
-             patch.object(absences_router.EmailService, "send_absence_approved_email", new=AsyncMock(return_value=True)):
+             patch("api.utils.company_locale.db", fake_db), \
+             patch.object(absences_router.EmailService, "send_absence_approved_email") as send:
 
             # First approval succeeds.
             result = await absences_router.update_absence(absence_id, update_body, current_user=admin_user)
@@ -574,6 +576,7 @@ class TestAtomicApprovalTransition:
             with pytest.raises(HTTPException) as exc_info:
                 await absences_router.update_absence(absence_id, update_body, current_user=admin_user)
             assert exc_info.value.status_code == 409
+            send.assert_awaited_once()
 
     async def test_cannot_cancel_already_accepted_absence(self):
         from api.routers import absences as absences_router

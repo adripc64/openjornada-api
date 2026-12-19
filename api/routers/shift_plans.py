@@ -9,13 +9,12 @@ worker self-service route (``view_own_shift_plans``, worker credentials in the
 body, same pattern as the worker absence endpoints).
 """
 import logging
-import os
 from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
 
 from ..auth.permissions import PermissionChecker
-from ..database import db
+from ..database import db, resolve_contact_email
 from ..models.auth import APIUser
 from ..models.shift_planning import (
     CellShift,
@@ -159,7 +158,7 @@ async def _send_publication_emails(
     try:
         company = await ensure_shift_planning_module_enabled(company_id)
         locale = await resolve_company_locale(company_id)
-        contact_email = os.getenv("SMTP_FROM_EMAIL", "support@openjornada.es")
+        contact_email = await resolve_contact_email(db)
         email_service = EmailService()
         for worker_id in worker_ids:
             worker = await shift_planning.find_worker(worker_id)

@@ -1,4 +1,3 @@
-import os
 from fastapi import APIRouter, status, Depends, Query, Body
 from datetime import datetime, date, timezone as dt_timezone
 from typing import List, Optional
@@ -13,7 +12,7 @@ from ..models.change_requests import (
     WorkerChangeRequestResponse,
 )
 from ..models.auth import APIUser
-from ..database import db, convert_id
+from ..database import db, convert_id, resolve_contact_email
 from ..auth.auth_handler import verify_password
 from ..auth.permissions import PermissionChecker
 from ..services.change_request_validator import ChangeRequestValidator
@@ -549,7 +548,7 @@ async def update_change_request(
                     new_datetime=change_request.get("new_timestamp"),
                     reason=change_request.get("reason"),
                     admin_public_comment=request_data.admin_public_comment or "",
-                    contact_email=os.getenv("SMTP_FROM_EMAIL", "support@openjornada.es"),
+                    contact_email=await resolve_contact_email(db),
                     locale=notification_locale
                 )
             except Exception as e:
@@ -577,7 +576,7 @@ async def update_change_request(
                     new_datetime=change_request.get("new_timestamp"),
                     reason=change_request.get("reason"),
                     admin_public_comment=request_data.admin_public_comment or "",
-                    contact_email=os.getenv("SMTP_FROM_EMAIL", "support@openjornada.es"),
+                    contact_email=await resolve_contact_email(db),
                     locale=notification_locale
                 )
             except Exception as e:

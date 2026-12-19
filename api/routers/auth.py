@@ -22,7 +22,7 @@ from ..models.i18n import (
     LanguagePreferenceUpdate,
     resolve_admin_ui_locale,
 )
-from ..database import db, convert_id
+from ..database import db, convert_id, resolve_contact_email
 from ..services.email_service import email_service
 from ..utils.errors import raise_api_error
 from ..utils.rate_limit import limiter, LOGIN_RATE_LIMIT
@@ -181,8 +181,7 @@ async def forgot_password(request: ForgotPasswordRequest):
 
         # Get settings for contact_email and URLs from environment
         logger.info("[FORGOT-PASSWORD] Fetching settings from database...")
-        settings = await db.Settings.find_one()
-        contact_email = settings.get("contact_email", "support@openjornada.es") if settings else "support@openjornada.es"
+        contact_email = await resolve_contact_email(db)
 
         # Get URLs from environment variables
         admin_url = os.getenv("ADMIN_URL", "http://localhost:3001")

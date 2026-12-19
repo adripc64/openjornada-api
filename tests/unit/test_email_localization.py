@@ -76,7 +76,10 @@ class TestEmailRendererLocales:
             for template in _ALL_TEMPLATES:
                 html, text = renderer.render(template, _CONTEXT, locale=locale)
                 assert template != "absence_approved.html" or html  # smoke: no exception, non-empty
-                assert "example.com" in html
+                contact = _CONTEXT["contact_email"]
+                assert f'href="mailto:{contact}"' in html
+                assert contact in text
+                assert "info@openjornada.es" not in html + text
 
     def test_english_template_content(self, renderer):
         html, _ = renderer.render("welcome_worker.html", _CONTEXT, locale="en")
@@ -257,6 +260,9 @@ class TestAbsenceEmailUsesCompanyLocale:
              patch.object(absences_router, "EmailService", return_value=fake_email_service), \
              patch.object(absences_router.validator, "validate",
                           AsyncMock(return_value=(True, []))):
+            mock_db.Settings.find_one = AsyncMock(
+                return_value={"contact_email": "help@example.com"}
+            )
             mock_db.Absences.find_one = AsyncMock(return_value=absence_doc)
             mock_db.Absences.find_one_and_update = AsyncMock(
                 return_value=dict(absence_doc, status=AbsenceStatus.ACCEPTED.value)
@@ -275,6 +281,7 @@ class TestAbsenceEmailUsesCompanyLocale:
         assert result.status == AbsenceStatus.ACCEPTED.value
         kwargs = fake_email_service.send_absence_approved_email.call_args.kwargs
         assert kwargs["locale"] == "en"
+        assert kwargs["contact_email"] == "help@example.com"
 
 
 class TestChangeRequestEmailLocale:

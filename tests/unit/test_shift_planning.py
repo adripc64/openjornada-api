@@ -79,7 +79,7 @@ class FakeCollection:
     def __init__(self, docs=None):
         self.docs = docs if docs is not None else []
 
-    async def find_one(self, query=None):
+    async def find_one(self, query=None, projection=None):
         query = query or {}
         for doc in self.docs:
             if _matches(doc, query):
@@ -122,6 +122,7 @@ class FakeDB:
         self.PlannedShifts = FakeCollection()
         self.ShiftPlanPublications = FakeCollection()
         self.Companies = FakeCollection()
+        self.Settings = FakeCollection()
         self.Workers = FakeCollection()
         self.Absences = FakeCollection()
 

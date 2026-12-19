@@ -4,6 +4,9 @@ from typing import Dict, Optional, Literal
 from .sms import SmsProviderConfigInput, SmsProviderConfigStored, SmsProviderConfigResponse
 
 
+DEFAULT_CONTACT_EMAIL = "support@openjornada.es"
+
+
 # ============================================================================
 # Backup Configuration Models
 # ============================================================================

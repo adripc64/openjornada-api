@@ -2,6 +2,8 @@ import motor.motor_asyncio
 import os
 from dotenv import load_dotenv
 
+from .models.settings import DEFAULT_CONTACT_EMAIL
+
 load_dotenv()
 
 MONGO_URL = os.getenv("MONGODB_URL") or os.getenv("MONGO_URL")
@@ -141,13 +143,28 @@ async def init_db():
         raise RuntimeError(f"Fallo crítico inicializando índices: {e}") from e
 
 
+async def resolve_contact_email(
+    database: motor.motor_asyncio.AsyncIOMotorDatabase,
+) -> str:
+    """Read the support address shared by all notification templates.
+
+    Args:
+        database: Application database.
+
+    Returns:
+        The current contact or the settings default on a new installation.
+    """
+    settings = await database.Settings.find_one({}, {"contact_email": 1})
+    return (settings or {}).get("contact_email") or DEFAULT_CONTACT_EMAIL
+
+
 async def init_default_settings():
     """Create default settings if they don't exist"""
     try:
         existing = await db.Settings.find_one()
         if not existing:
             default_settings = {
-                "contact_email": "support@openjornada.es",
+                "contact_email": DEFAULT_CONTACT_EMAIL,
                 "webapp_url": "http://localhost:5173"
             }
             await db.Settings.insert_one(default_settings)
