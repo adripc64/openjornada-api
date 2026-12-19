@@ -1285,12 +1285,11 @@ async def admin_assign_worker_pin(
                 company = await db.Companies.find_one({"_id": ObjectId(company_ids[0])})
             except Exception:
                 pass
-        settings = await db.Settings.find_one()
         await email_service.send_worker_kiosk_pin_email(
             to_email=worker["email"],
             worker_name=f"{worker.get('first_name', '')} {worker.get('last_name', '')}".strip(),
             pin=pin,
-            contact_email=(settings or {}).get("contact_email", "support@openjornada.es"),
+            contact_email=await resolve_contact_email(db),
             locale=resolve_worker_ui_locale(worker, company),
         )
     return {"pin": pin, "has_pin": True, "pin_updated_at": updated_at}
