@@ -16,7 +16,7 @@ from ..models.backups import (
 from ..models.auth import APIUser
 from ..database import db
 from ..auth.permissions import PermissionChecker
-from ..services.backup_service import backup_service
+from ..services.backup_service import backup_service, redact_mongo_credentials
 from ..services.scheduler_service import scheduler_service
 
 router = APIRouter()
@@ -36,7 +36,7 @@ def _backup_to_response(backup: dict) -> BackupResponse:
         duration_seconds=backup.get("duration_seconds"),
         status=backup["status"],
         trigger=backup["trigger"],
-        error_message=backup.get("error_message"),
+        error_message=redact_mongo_credentials(backup.get("error_message")),
         collections_count=backup.get("collections_count"),
         documents_count=backup.get("documents_count"),
         checksum_sha256=backup.get("checksum_sha256")

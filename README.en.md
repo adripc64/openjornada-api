@@ -266,7 +266,7 @@ Monthly worker signatures:
 
 ### Settings
 Global configuration:
-- contact_email: Support contact email
+- `contact_email` sets the support address shown in all emails, including admin invitations. Configure the sender separately with `SMTP_FROM_EMAIL`.
 - webapp_url: Web application URL
 - backup_config: Automatic backup configuration
 

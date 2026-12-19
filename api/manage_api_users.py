@@ -14,7 +14,7 @@ import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from api.database import db, client
+from api.database import db, client, resolve_contact_email
 from api.auth.auth_handler import get_password_hash
 from api.services.email_service import EmailService
 
@@ -299,7 +299,7 @@ async def main():
                             reset_token=reset_token,
                             admin_url=admin_url,
                             webapp_url=webapp_url,
-                            contact_email="info@openjornada.es"
+                            contact_email=await resolve_contact_email(db),
                         )
 
                         if email_sent:
@@ -389,7 +389,7 @@ async def main():
                     reset_token=reset_token,
                     admin_url=admin_url,
                     webapp_url=webapp_url,
-                    contact_email="info@openjornada.es"
+                    contact_email=await resolve_contact_email(db),
                 )
 
                 if email_sent:

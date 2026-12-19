@@ -269,7 +269,7 @@ Firmas mensuales de trabajadores:
 
 ### Settings
 Configuración global:
-- contact_email: Email de contacto para soporte
+- `contact_email` define la dirección de ayuda que aparece en todos los correos, incluidas las invitaciones de administración. El remitente se configura por separado mediante `SMTP_FROM_EMAIL`.
 - webapp_url: URL de la aplicación web
 - backup_config: Configuración de backups automáticos
 

@@ -23,7 +23,6 @@ Every endpoint is gated by ``require_absence_module``/``ensure_absence_module_en
 absences can only be operated on for companies with the module active (D9).
 """
 import logging
-import os
 from datetime import date, datetime, timezone as dt_timezone
 from typing import List, Optional
 
@@ -33,7 +32,7 @@ from fastapi.responses import Response
 from pymongo import ReturnDocument
 
 from ..auth.permissions import PermissionChecker
-from ..database import db, convert_id
+from ..database import db, convert_id, resolve_contact_email
 from ..models.absences import (
     AbsenceBalance,
     AbsenceCalendarEntryAdmin,
@@ -667,11 +666,11 @@ async def update_absence(
         )
 
     email_service = EmailService()
-    contact_email = os.getenv("SMTP_FROM_EMAIL", "support@openjornada.es")
     start_date_val = updated_doc["start_date"]
     end_date_val = updated_doc["end_date"]
 
     try:
+        contact_email = await resolve_contact_email(db)
         # Notifications to workers always use the recipient company's language,
         # never the language of the admin who triggered the action.
         notification_locale = await resolve_company_locale(updated_doc.get("company_id"))
