@@ -22,6 +22,35 @@ from .storage.sftp_storage import SFTPStoragePlain
 logger = logging.getLogger(__name__)
 
 
+# Only copy a recognizable host list into diagnostics. URI options may also
+# contain secrets, and parsing an SRV URI with MongoClient can trigger DNS.
+_HOST = r"(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?"
+# Include unescaped spaces in credentials so malformed input is redacted in full.
+_MONGO_URI = re.compile(
+    r"(mongodb(?:\+srv)?://)((?:[^@/?#\r\n]*@)?\S*)", re.IGNORECASE
+)
+
+
+def redact_mongo_credentials(message: Optional[str]) -> Optional[str]:
+    """Mask MongoDB credentials before logging, saving or returning an error."""
+    if not message:
+        return message
+
+    def redact(match: re.Match) -> str:
+        scheme, token = match.groups()
+        # Keep punctuation such as the colon before "AuthenticationFailed".
+        uri = token.rstrip(":'\",)")
+        suffix = token[len(uri) :]
+        parsed = re.fullmatch(
+            rf"[^@/?#\s]+@({_HOST}(?:,{_HOST})*)(?:[/?][^@]*)?", uri
+        )
+        if not parsed:
+            return "[redacted MongoDB URI]" + suffix
+        return f"{scheme}***:***@{parsed.group(1)}{suffix}"
+
+    return _MONGO_URI.sub(redact, message)
+
+
 class BackupService:
     """Handles MongoDB backup and restore operations."""
 
@@ -219,7 +248,8 @@ class BackupService:
         )
 
         if result.returncode != 0:
-            raise RuntimeError(f"mongodump failed: {result.stderr}")
+            error = redact_mongo_credentials(result.stderr)
+            raise RuntimeError(f"mongodump failed: {error}")
 
         # Parse output for stats
         stats = self._parse_mongodump_output(result.stderr)
@@ -319,7 +349,8 @@ class BackupService:
         result = subprocess.run(cmd, capture_output=True, text=True)
 
         if result.returncode != 0:
-            raise RuntimeError(f"mongorestore failed: {result.stderr}")
+            error = redact_mongo_credentials(result.stderr)
+            raise RuntimeError(f"mongorestore failed: {error}")
 
     async def delete_backup(self, backup_id: str) -> bool:
         """Delete a backup from storage and database."""
