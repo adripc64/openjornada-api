@@ -336,6 +336,7 @@ async def create_time_record(
             # tiempo real sin necesidad de recargar (contrato del frontend).
             "work_center_id": response.work_center_id,
             "work_center_name": response.work_center_name,
+            "kiosk_device_name": response.kiosk_device_name,
         },
     )
     return response
