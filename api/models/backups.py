@@ -1,6 +1,17 @@
-from pydantic import BaseModel
-from typing import Optional, Literal, List
+from pydantic import AfterValidator, BaseModel
+from typing import Annotated, Optional, Literal, List
 from datetime import datetime
+
+
+DEFAULT_S3_PREFIX = "backups"
+
+
+def normalize_s3_prefix(value: str) -> str:
+    """Keep nested prefixes and use the legacy directory for empty input."""
+    return value.strip(" /") or DEFAULT_S3_PREFIX
+
+
+S3Prefix = Annotated[str, AfterValidator(normalize_s3_prefix)]
 
 
 class BackupResponse(BaseModel):
@@ -48,6 +59,7 @@ class TestConnectionRequest(BaseModel):
     # S3 fields
     s3_endpoint_url: Optional[str] = None
     s3_bucket_name: Optional[str] = None
+    s3_prefix: S3Prefix = DEFAULT_S3_PREFIX
     s3_access_key_id: Optional[str] = None
     s3_secret_access_key: Optional[str] = None
     s3_region: Optional[str] = None

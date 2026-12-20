@@ -1,6 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field
 from typing import Dict, Optional, Literal
 
+from .backups import DEFAULT_S3_PREFIX, S3Prefix
 from .sms import SmsProviderConfigInput, SmsProviderConfigStored, SmsProviderConfigResponse
 
 
@@ -23,15 +24,22 @@ class S3ConfigInput(BaseModel):
     """S3 configuration input (plain credentials)."""
     endpoint_url: str  # e.g., https://s3.us-west-004.backblazeb2.com
     bucket_name: str
+    prefix: Optional[S3Prefix] = None
     access_key_id: str
     secret_access_key: str
     region: str = "us-west-004"
+
+
+class S3PrefixUpdate(BaseModel, extra="forbid"):
+    """Update just the prefix without resending the stored credentials."""
+    prefix: S3Prefix
 
 
 class S3ConfigStored(BaseModel):
     """S3 configuration as stored in DB (encrypted credentials)."""
     endpoint_url: str
     bucket_name: str
+    prefix: S3Prefix = DEFAULT_S3_PREFIX
     access_key_id_encrypted: str
     secret_access_key_encrypted: str
     region: str = "us-west-004"
@@ -66,7 +74,7 @@ class BackupConfigInput(BaseModel):
     schedule: Optional[BackupSchedule] = None
     retention_days: int = Field(default=730, ge=1, le=3650)  # 2 years default, max 10 years
     storage_type: Literal["s3", "sftp", "local"] = "local"
-    s3_config: Optional[S3ConfigInput] = None
+    s3_config: Optional[S3ConfigInput | S3PrefixUpdate] = None
     sftp_config: Optional[SFTPConfigInput] = None
     local_config: Optional[LocalConfig] = None
 
@@ -92,6 +100,7 @@ class BackupConfigResponse(BaseModel):
     s3_configured: bool = False
     s3_endpoint: Optional[str] = None
     s3_bucket: Optional[str] = None
+    s3_prefix: Optional[str] = None
     # SFTP info (without credentials)
     sftp_configured: bool = False
     sftp_host: Optional[str] = None

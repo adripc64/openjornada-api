@@ -11,6 +11,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from .base import StorageBackend
+from ...models.backups import DEFAULT_S3_PREFIX
 from ...utils.encryption import credential_encryption
 
 logger = logging.getLogger(__name__)
@@ -118,7 +119,7 @@ class S3Storage(StorageBackend):
                 return False
             raise
 
-    async def test_connection(self) -> Tuple[bool, str]:
+    async def test_connection(self, prefix: str = DEFAULT_S3_PREFIX) -> Tuple[bool, str]:
         """Test S3 connection."""
         try:
             loop = asyncio.get_event_loop()
@@ -126,6 +127,7 @@ class S3Storage(StorageBackend):
                 None,
                 lambda: self._get_client().list_objects_v2(
                     Bucket=self.bucket_name,
+                    Prefix=f"{prefix}/",
                     MaxKeys=1
                 )
             )

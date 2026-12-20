@@ -458,6 +458,8 @@ The API includes a complete MongoDB backup system:
 7. Test connection
 8. Save
 
+For S3, the destination prefix (`backup_config.s3_config.prefix`) is optional and defaults to `backups` when left blank. For example, setting it to `backups/openjornada` stores new backups under `backups/openjornada/YYYY/MM/`. Changing the prefix only affects new backups. Existing backups keep their original keys in the same bucket.
+
 ### Docker Configuration for Local Backups
 
 For local storage, the backup directory must be a **bind mount**:

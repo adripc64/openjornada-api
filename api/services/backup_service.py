@@ -15,6 +15,7 @@ from typing import Optional, Tuple
 from bson import ObjectId
 
 from ..database import db, MONGO_URL, DB_NAME
+from ..models.backups import DEFAULT_S3_PREFIX
 from .storage import StorageBackend, S3Storage, SFTPStorage, LocalStorage
 from .storage.s3_storage import S3StoragePlain
 from .storage.sftp_storage import SFTPStoragePlain
@@ -102,6 +103,9 @@ class BackupService:
                     secret_access_key=s3_config["secret_access_key"],
                     region=s3_config.get("region", "us-west-004")
                 )
+                return await storage.test_connection(
+                    prefix=s3_config.get("prefix", DEFAULT_S3_PREFIX)
+                )
             elif storage_type == "sftp" and sftp_config:
                 storage = SFTPStoragePlain(
                     host=sftp_config["host"],
@@ -146,11 +150,14 @@ class BackupService:
         now = datetime.now(timezone.utc)
         filename = f"backup_{now.strftime('%Y-%m-%d_%H-%M-%S')}.gz"
 
-        # Storage path based on type
-        if storage_type == "local":
-            storage_path = f"{now.year}/{now.month:02d}/{filename}"
-        else:
-            storage_path = f"backups/{now.year}/{now.month:02d}/{filename}"
+        # Persist the complete key so changing the prefix never moves old backups.
+        storage_path = f"{now.year}/{now.month:02d}/{filename}"
+        if storage_type == "s3":
+            s3_config = backup_config.get("s3_config") or {}
+            prefix = s3_config.get("prefix", DEFAULT_S3_PREFIX)
+            storage_path = f"{prefix}/{storage_path}"
+        elif storage_type == "sftp":
+            storage_path = f"backups/{storage_path}"
 
         backup_doc = {
             "filename": filename,

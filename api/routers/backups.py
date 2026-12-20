@@ -278,6 +278,7 @@ async def test_connection(
         s3_config = {
             "endpoint_url": request.s3_endpoint_url,
             "bucket_name": request.s3_bucket_name,
+            "prefix": request.s3_prefix,
             "access_key_id": request.s3_access_key_id,
             "secret_access_key": request.s3_secret_access_key,
             "region": request.s3_region or "us-west-004"

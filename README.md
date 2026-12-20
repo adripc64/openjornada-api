@@ -462,6 +462,8 @@ La API incluye un sistema completo de copias de seguridad de MongoDB:
 7. Probar conexión
 8. Guardar
 
+En S3, el prefijo de destino (`backup_config.s3_config.prefix`) es opcional. Si se deja vacío, se usa `backups`. Por ejemplo, con `backups/openjornada` se guardan las copias en `backups/openjornada/AAAA/MM/`. Cambiar el prefijo solo afecta a las copias nuevas. Las anteriores conservan su ruta dentro del mismo bucket.
+
 ### Configuración Docker para Backups Locales
 
 Para almacenamiento local, el directorio de backups debe ser un **bind mount**:

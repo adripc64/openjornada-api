@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
+from ..models.backups import DEFAULT_S3_PREFIX
 from ..models.settings import (
+    S3PrefixUpdate,
     DEFAULT_CONTACT_EMAIL,
     SettingsResponse,
     SettingsUpdate,
@@ -36,6 +38,7 @@ def _build_backup_config_response(backup_config: dict | None) -> BackupConfigRes
         response.s3_configured = True
         response.s3_endpoint = s3_config.get("endpoint_url")
         response.s3_bucket = s3_config.get("bucket_name")
+        response.s3_prefix = s3_config.get("prefix", DEFAULT_S3_PREFIX)
 
     # SFTP info
     sftp_config = backup_config.get("sftp_config")
@@ -172,18 +175,23 @@ def _process_backup_config(backup_input: BackupConfigInput, existing_config: dic
         stored["schedule"] = backup_input.schedule.model_dump()
 
     # S3 config
-    if backup_input.s3_config:
-        s3_input = backup_input.s3_config
+    existing_s3 = (existing_config or {}).get("s3_config") or {}
+    s3_input = backup_input.s3_config
+    if isinstance(s3_input, S3PrefixUpdate):
+        if not existing_s3:
+            raise HTTPException(status_code=400, detail="Faltan campos requeridos para S3")
+        stored["s3_config"] = {**existing_s3, "prefix": s3_input.prefix}
+    elif s3_input:
         stored["s3_config"] = {
             "endpoint_url": s3_input.endpoint_url,
             "bucket_name": s3_input.bucket_name,
+            "prefix": s3_input.prefix or existing_s3.get("prefix", DEFAULT_S3_PREFIX),
             "access_key_id_encrypted": credential_encryption.encrypt(s3_input.access_key_id),
             "secret_access_key_encrypted": credential_encryption.encrypt(s3_input.secret_access_key),
             "region": s3_input.region
         }
-    elif existing_config and existing_config.get("s3_config"):
-        # Preserve existing S3 config
-        stored["s3_config"] = existing_config["s3_config"]
+    elif existing_s3:
+        stored["s3_config"] = existing_s3
 
     # SFTP config
     if backup_input.sftp_config:
